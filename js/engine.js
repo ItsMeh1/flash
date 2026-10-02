@@ -660,7 +660,7 @@
           } catch (e) {
             // 5xx-trigger errors carry the response; anything else is a throw.
             lastErr = e;
-            markFailed(host, wispUrl);
+            markFailed(host, wispUrl, e);
             logEntry.error = String((e && e.message) || e).slice(0, 300);
             logEntry.engine = engine + "(failed)";
             const qualifies = shouldFallback(e, e && e.__status);
@@ -677,6 +677,7 @@
             return done(out, engine, "(fallback)");
           } catch (e) {
             lastErr = e;
+            markFailed(host, s.fallbackUrl, e);
             logEntry.error = String((e && e.message) || e).slice(0, 300);
             logEntry.engine = engine + "(fallback-failed)";
             if (b < fbRetries && retryDelay) await sleep(retryDelay);
