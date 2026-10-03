@@ -493,6 +493,25 @@ try{
   Object.defineProperty(navigator,"userAgent",{get:function(){return _finalUA;},configurable:true});
 }catch(e){}
 try{Object.defineProperty(document,"cookie",{get:function(){return "";},set:function(){},configurable:true});}catch(e){}
+// --- storage shim: sandboxed opaque-origin frames throw on ANY localStorage
+// access, which crashes storage-touching pages outright. Ephemeral in-memory
+// shims (nothing persists, matching the isolated model) keep them running.
+try{
+  function _memStore(){
+    var d={};
+    return {
+      getItem:function(k){var kk=String(k);return Object.prototype.hasOwnProperty.call(d,kk)?d[kk]:null;},
+      setItem:function(k,v){d[String(k)]=String(v);},
+      removeItem:function(k){delete d[String(k)];},
+      clear:function(){d={};},
+      key:function(i){var ks=Object.keys(d);i=+i||0;return (i>=0&&i<ks.length)?ks[i]:null;},
+      get length(){return Object.keys(d).length;}
+    };
+  }
+  var _ls=null,_ss=null;
+  try{Object.defineProperty(window,"localStorage",{get:function(){if(!_ls)_ls=_memStore();return _ls;},configurable:true});}catch(e){}
+  try{Object.defineProperty(window,"sessionStorage",{get:function(){if(!_ss)_ss=_memStore();return _ss;},configurable:true});}catch(e){}
+}catch(e){}
 // --- document.write guard: legal during initial parse, but ads calling it
 // after load would wipe the whole tunneled document into a blank page.
 try{

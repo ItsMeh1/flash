@@ -284,6 +284,30 @@
     return new mod.EpoxyClient(wispUrl, opts);
   }
 
+  // Layered failure reporting (§2): engine boot failures get their own
+  // request-log rows (INIT method) so Diagnostics distinguishes boot failure
+  // from relay failure from request failure. Throttled; user UI stays clean.
+  const lastInitLog = {};
+  function logInitFailure(engine, wispUrl, err) {
+    try {
+      const now = Date.now();
+      if (now - (lastInitLog[engine] || 0) < 30000) return;
+      lastInitLog[engine] = now;
+      let host = wispUrl || "";
+      try { host = new URL(wispUrl).hostname; } catch {}
+      if (global.FlashLog) global.FlashLog.push({
+        id: global.FlashUtil.uid("req"),
+        url: "engine:" + engine + " @ " + (host || wispUrl || "?"),
+        method: "INIT",
+        t0: performance.now(),
+        engine: engine + "(init-failed)",
+        status: 0,
+        bytes: 0,
+        error: String((err && err.message) || err).slice(0, 160),
+      });
+    } catch {}
+  }
+
   async function ensureEpoxy(wispUrl) {
     if (epoxyClient && epoxyWisp === wispUrl) return epoxyClient;
     if (!epoxyInitPromise || epoxyWisp !== wispUrl) {
@@ -297,6 +321,7 @@
       })().catch((e) => {
         epoxyInitPromise = null;
         epoxyClient = null;
+        logInitFailure("epoxy", epoxyWisp, e);
         throw e;
       });
     }
@@ -374,6 +399,7 @@
         return lc;
       })().catch((e) => {
         libcurlInitPromise = null;
+        logInitFailure("libcurl", libcurlWisp, e);
         throw e;
       });
     }
@@ -485,6 +511,15 @@
       } else if (Array.isArray(res.headers)) {
         for (const [k, v] of res.headers) out[String(k).toLowerCase()] = v;
       }
+      // Epoxy exposes raw headers as a plain object (its Headers hides
+      // set-cookie per the Fetch spec). Merge it so cookies survive.
+      const raw = res.rawHeaders || res.raw_headers;
+      if (raw && !Array.isArray(raw) && typeof raw === "object") {
+        for (const k of Object.keys(raw)) {
+          const lk = String(k).toLowerCase();
+          if (!(lk in out)) out[lk] = raw[k];
+        }
+      }
     } catch {}
     return out;
   }
@@ -501,12 +536,15 @@
   async function fetchWithEngine(engine, targetUrl, req, wispUrl) {
     if (engine === "epoxy") {
       const client = await ensureEpoxy(wispUrl);
-      // Deliberately no `redirect` key: the WASM struct may reject unknown
-      // fields, and our manual loop in fetchViaTransport follows anyway.
+      // redirect:'manual' (verified against the pinned bundle): epoxy returns
+      // raw 3xx with Location visible, so our loop below stores per-hop
+      // cookies and follows. Engine-internal following would swallow
+      // intermediate Set-Cookie headers invisibly.
       const res = await client.fetch(targetUrl, {
         method: req.method,
         headers: req.headers,
         body: req.body,
+        redirect: req.redirect || "manual",
       });
       const buf = new Uint8Array(await res.arrayBuffer());
       const headers = splitHeaders(res);
@@ -550,7 +588,10 @@
       const end = opts.range.end != null ? opts.range.end : "";
       headers["Range"] = `bytes=${opts.range.start}-${end}`;
     }
-    const req = { method, headers, body: opts.body, redirect: opts.redirect || "follow" };
+    // redirect:'manual' by default: engines return raw 3xx and the manual loop
+    // below stores per-hop cookies and follows (max 5). Engine-internal
+    // following would swallow intermediate Set-Cookie headers invisibly.
+    const req = { method, headers, body: opts.body, redirect: opts.redirect || "manual" };
 
     const logEntry = {
       id: global.FlashUtil.uid("req"),
@@ -654,6 +695,7 @@
       }
       for (const wispUrl of candidates) {
         for (let a = 0; a <= mainRetries; a++) {
+          const a0 = performance.now();
           try {
             const out = await attemptOnce(engine, wispUrl);
             return done(out, engine, candidates.indexOf(wispUrl) > 0 ? "(pool)" : "");
@@ -665,13 +707,17 @@
             logEntry.engine = engine + "(failed)";
             const qualifies = shouldFallback(e, e && e.__status);
             if (!qualifies) break; // error triggers say: don't retry/fallback this class
-            if (a < mainRetries && retryDelay) await sleep(retryDelay);
+            // Backoff only when the attempt actually cost time (blackholes).
+            // Instant failures (refused/DNS/fast errors) retry immediately
+            // instead of sleeping through the delay for nothing.
+            if (a < mainRetries && retryDelay && performance.now() - a0 > 1500) await sleep(retryDelay);
           }
         }
       }
       // Fallback relay: same engine, configured fallback URL, own retry budget.
       if (s.fallbackEnabled !== false && s.fallbackUrl) {
         for (let b = 0; b <= fbRetries; b++) {
+          const b0 = performance.now();
           try {
             const out = await attemptOnce(engine, s.fallbackUrl);
             return done(out, engine, "(fallback)");
@@ -680,7 +726,7 @@
             markFailed(host, s.fallbackUrl, e);
             logEntry.error = String((e && e.message) || e).slice(0, 300);
             logEntry.engine = engine + "(fallback-failed)";
-            if (b < fbRetries && retryDelay) await sleep(retryDelay);
+            if (b < fbRetries && retryDelay && performance.now() - b0 > 1500) await sleep(retryDelay);
           }
         }
       }
@@ -827,6 +873,79 @@
     } catch {}
   }
 
+  // Transport self-test (diagnostics): full chain against example.com with
+  // per-layer PASS/FAIL — boot, handshake, request, rewrite, iframe. Bounded;
+  // failures name the layer. Traffic lands in the request log like normal.
+  async function selfTest() {
+    const out = { at: new Date().toISOString(), steps: {}, pass: false };
+    const step = async (name, ms, fn) => {
+      const t0 = performance.now();
+      try {
+        const detail = await withTimeout(Promise.resolve().then(fn), ms, name);
+        out.steps[name] = { pass: true, ms: Math.round(performance.now() - t0), detail: detail == null ? "ok" : String(detail).slice(0, 200) };
+      } catch (e) {
+        out.steps[name] = { pass: false, ms: Math.round(performance.now() - t0), detail: String((e && e.message) || e).slice(0, 200) };
+      }
+      return out.steps[name].pass;
+    };
+    const target = "https://example.com/";
+    await step("transport", 1000, () => {
+      if (!global.FlashTransport || !global.FlashRewrite) throw new Error("transport modules missing");
+      return "modules present";
+    });
+    const s = settings();
+    const relay = (s.poolEnabled && s.poolList && s.poolList.length ? s.poolList[0] : s.wispUrl) || s.wispUrl;
+    await step("epoxyInit", EPOXY_TIMEOUT_MS + 5000, async () => {
+      await ensureEpoxy(relay);
+      return "client ready";
+    });
+    await step("libcurlInit", CDN_TIMEOUT_MS * 2 + WASM_TIMEOUT_MS + 5000, async () => {
+      await ensureLibcurl(relay);
+      return "ready";
+    });
+    await step("wispHandshake", 10000, async () => {
+      await handshakeOnce(relay);
+      return "socket+handshake ok";
+    });
+    let resp = null;
+    await step("httpsRequest", 60000, async () => {
+      resp = await fetchViaTransport(target, { kind: "navigate" });
+      if (!resp || !resp.body || !resp.body.length) throw new Error("empty body");
+      return resp.status + " " + resp.body.length + "B via " + resp.engine;
+    });
+    await step("htmlResponse", 1000, () => {
+      if (!resp) throw new Error("no response (request step failed)");
+      const ct = String((resp.headers["content-type"] || "")).split(";")[0];
+      const text = new TextDecoder().decode(resp.body.slice(0, 2000)).toLowerCase();
+      if (!/html/.test(ct) && text.indexOf("<html") === -1) throw new Error("not HTML: " + (ct || "unknown-type"));
+      return ct || "sniffed-html";
+    });
+    let html = "";
+    await step("htmlRewrite", 8000, async () => {
+      if (!resp) throw new Error("no response (request step failed)");
+      const base = await global.FlashRewrite.renderBase(resp.body, resp.finalUrl, { tabId: "selftest", settings: settings() });
+      html = base.srcdoc || "";
+      if (!html || html.indexOf("data-flash") === -1) throw new Error("runtime not injected");
+      return html.length + " chars, runtime injected";
+    });
+    await step("iframeBoot", 10000, async () => {
+      if (!html) throw new Error("no rewritten html (rewrite step failed)");
+      await new Promise((resolve, reject) => {
+        const f = document.createElement("iframe");
+        f.setAttribute("sandbox", "allow-scripts");
+        f.style.cssText = "position:fixed;width:2px;height:2px;left:-10px;top:-10px;visibility:hidden;";
+        const to = setTimeout(() => { try { f.remove(); } catch {} reject(new Error("iframe load timeout")); }, 9000);
+        f.onload = () => { clearTimeout(to); try { f.remove(); } catch {} resolve(); };
+        f.onerror = () => { clearTimeout(to); try { f.remove(); } catch {} reject(new Error("iframe error")); };
+        document.body.appendChild(f);
+        try { f.srcdoc = html; } catch (e) { clearTimeout(to); try { f.remove(); } catch {} reject(e); }
+      });
+      return "srcdoc parsed, load fired";
+    });
+    out.pass = Object.keys(out.steps).every((k) => out.steps[k].pass);
+    return out;
+  }
+
   // Concurrency budgets for the renderer (GUST parity: idle/active steppers).
   function concurrency() {
     const s = settings();
@@ -847,5 +966,8 @@
     concurrency,
     warmup,
     backgroundBenchmark,
+    selfTest,
+    // Internal hooks (reliability machinery; tested, not public API).
+    _internal: { looksTruncated, relayBad, noteRelayFail, noteRelayOk, markFailed, markOk },
   };
 })(typeof window !== "undefined" ? window : globalThis);

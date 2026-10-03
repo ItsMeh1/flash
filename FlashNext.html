@@ -1004,6 +1004,7 @@ body.is-loading #loadbar span { animation: loadslide 1.1s ease-in-out infinite; 
         <div class="pane-bar">
           <input id="reqFilter" placeholder="Search requests…" data-i18n-ph="searchReqPh">
           <button id="reqClear" class="btn small" title="Clear log" data-i18n-title="clear"><span data-i18n="clear">Clear</span></button>
+          <button id="btnSelfTest" class="btn small" title="Run transport self-test (example.com)">Self-test</button>
         </div>
         <div id="reqLog"></div>
       </div>
@@ -1225,7 +1226,7 @@ body.is-loading #loadbar span { animation: loadslide 1.1s ease-in-out infinite; 
 <!-- MODULE:js/build-info.js -->
 <script>
 /* GENERATED — do not edit by hand. Written by tools/build-single-file.py on every build. Exposes window.FlashBuild = { n, state, at }. */
-window.FlashBuild = {"n": 1, "state": "dirty", "at": "2026-10-02 17:49 UTC"};
+window.FlashBuild = {"n": 4, "state": "dirty", "at": "2026-10-02 23:16 UTC"};
 
 </script>
 <!-- MODULE:js/injected-css.js -->
@@ -2558,16 +2559,21 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
     const bad = failedSet(host);
     if (!s.poolEnabled) return s.wispUrl;
     const pool = (s.poolList && s.poolList.length ? s.poolList : [s.wispUrl]).filter(
-      (u) => u && !bad.has(u)
+      (u) => u && !bad.has(u) && !relayBad(u)
     );
     if (!pool.length) return s.wispUrl;
     poolIndex = (poolIndex + 1) % pool.length;
     return pool[poolIndex];
   }
 
-  function markFailed(host, url) {
+  function markFailed(host, url, err) {
     try {
       failedSet(host).set(url, Date.now());
+    } catch {}
+    // Global health: transport failures demote the relay everywhere.
+    // HTTP statuses carry __status (the ORIGIN answered, relay is fine).
+    try {
+      if (!err || !err.__status) noteRelayFail(url);
     } catch {}
   }
 
@@ -2576,6 +2582,63 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       const set = failedForSite.get(host);
       if (set) set.delete(url);
     } catch {}
+    try { noteRelayOk(url); } catch {}
+  }
+
+  // Persistent relay health: flapping relays (fast handshake, corrupt or
+  // truncated stream) are demoted across sessions until they prove healthy
+  // again. Success forgives instantly; failures are forgotten after an hour.
+  const RELAY_HEALTH_MAX = 30;
+  const RELAY_FAIL_TTL_MS = 3600000;
+  const RELAY_FAIL_STRIKES = 2;
+  function relayHealth() { try { return global.FlashStore.get("relayHealth", {}) || {}; } catch { return {}; } }
+  function saveRelayHealth(h) { try { global.FlashStore.set("relayHealth", h); } catch {} }
+  function relayBad(url) {
+    let e = null;
+    try { e = relayHealth()[url]; } catch { return false; }
+    if (!e) return false;
+    if (Date.now() - (e.lastFail || 0) > RELAY_FAIL_TTL_MS) return false;
+    return (e.fail || 0) >= RELAY_FAIL_STRIKES;
+  }
+  function noteRelayFail(url) {
+    try {
+      const h = relayHealth();
+      const e = h[url] || { ok: 0, fail: 0, lastFail: 0 };
+      e.fail = (e.fail || 0) + 1;
+      e.lastFail = Date.now();
+      h[url] = e;
+      const keys = Object.keys(h);
+      if (keys.length > RELAY_HEALTH_MAX) {
+        keys.sort((a, b) => (h[a].lastFail || 0) - (h[b].lastFail || 0));
+        for (let i = 0; i < keys.length - RELAY_HEALTH_MAX; i++) delete h[keys[i]];
+      }
+      saveRelayHealth(h);
+    } catch {}
+  }
+  function noteRelayOk(url) {
+    try {
+      const h = relayHealth();
+      if (h[url]) { delete h[url]; saveRelayHealth(h); }
+    } catch {}
+  }
+
+  // Clean truncation: the relay closed the stream tidily mid-body (valid
+  // framing, no error surfaced). Only HTML navigations can be judged: tiny
+  // + bodyless + closeless is never a real page. Legit empty statuses pass.
+  function looksTruncated(out, kindCtx) {
+    try {
+      if (out && (out.status === 204 || out.status === 205 || out.status === 304)) return false;
+      const kind = (kindCtx && kindCtx.kind) || "";
+      if (kind !== "navigate" && kind !== "iframe") return false;
+      const body = (out && out.body) || new Uint8Array(0);
+      if (!body.length) return true;
+      if (body.length >= 2048) return false;
+      const ct = String((out.headers && out.headers["content-type"]) || "").split(";")[0].trim().toLowerCase();
+      if (ct && !/html/.test(ct)) return false;
+      let text = "";
+      try { text = new TextDecoder("utf-8", { fatal: false }).decode(body.slice(0, 2048)); } catch { return false; }
+      return !/<body[\s>]/i.test(text) && !/<\/html\s*>/i.test(text);
+    } catch { return false; }
   }
 
   function withSlash(u) {
@@ -2690,6 +2753,30 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
     return new mod.EpoxyClient(wispUrl, opts);
   }
 
+  // Layered failure reporting (§2): engine boot failures get their own
+  // request-log rows (INIT method) so Diagnostics distinguishes boot failure
+  // from relay failure from request failure. Throttled; user UI stays clean.
+  const lastInitLog = {};
+  function logInitFailure(engine, wispUrl, err) {
+    try {
+      const now = Date.now();
+      if (now - (lastInitLog[engine] || 0) < 30000) return;
+      lastInitLog[engine] = now;
+      let host = wispUrl || "";
+      try { host = new URL(wispUrl).hostname; } catch {}
+      if (global.FlashLog) global.FlashLog.push({
+        id: global.FlashUtil.uid("req"),
+        url: "engine:" + engine + " @ " + (host || wispUrl || "?"),
+        method: "INIT",
+        t0: performance.now(),
+        engine: engine + "(init-failed)",
+        status: 0,
+        bytes: 0,
+        error: String((err && err.message) || err).slice(0, 160),
+      });
+    } catch {}
+  }
+
   async function ensureEpoxy(wispUrl) {
     if (epoxyClient && epoxyWisp === wispUrl) return epoxyClient;
     if (!epoxyInitPromise || epoxyWisp !== wispUrl) {
@@ -2703,6 +2790,7 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       })().catch((e) => {
         epoxyInitPromise = null;
         epoxyClient = null;
+        logInitFailure("epoxy", epoxyWisp, e);
         throw e;
       });
     }
@@ -2780,6 +2868,7 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
         return lc;
       })().catch((e) => {
         libcurlInitPromise = null;
+        logInitFailure("libcurl", libcurlWisp, e);
         throw e;
       });
     }
@@ -2891,6 +2980,15 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       } else if (Array.isArray(res.headers)) {
         for (const [k, v] of res.headers) out[String(k).toLowerCase()] = v;
       }
+      // Epoxy exposes raw headers as a plain object (its Headers hides
+      // set-cookie per the Fetch spec). Merge it so cookies survive.
+      const raw = res.rawHeaders || res.raw_headers;
+      if (raw && !Array.isArray(raw) && typeof raw === "object") {
+        for (const k of Object.keys(raw)) {
+          const lk = String(k).toLowerCase();
+          if (!(lk in out)) out[lk] = raw[k];
+        }
+      }
     } catch {}
     return out;
   }
@@ -2907,12 +3005,15 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
   async function fetchWithEngine(engine, targetUrl, req, wispUrl) {
     if (engine === "epoxy") {
       const client = await ensureEpoxy(wispUrl);
-      // Deliberately no `redirect` key: the WASM struct may reject unknown
-      // fields, and our manual loop in fetchViaTransport follows anyway.
+      // redirect:'manual' (verified against the pinned bundle): epoxy returns
+      // raw 3xx with Location visible, so our loop below stores per-hop
+      // cookies and follows. Engine-internal following would swallow
+      // intermediate Set-Cookie headers invisibly.
       const res = await client.fetch(targetUrl, {
         method: req.method,
         headers: req.headers,
         body: req.body,
+        redirect: req.redirect || "manual",
       });
       const buf = new Uint8Array(await res.arrayBuffer());
       const headers = splitHeaders(res);
@@ -2956,7 +3057,10 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       const end = opts.range.end != null ? opts.range.end : "";
       headers["Range"] = `bytes=${opts.range.start}-${end}`;
     }
-    const req = { method, headers, body: opts.body, redirect: opts.redirect || "follow" };
+    // redirect:'manual' by default: engines return raw 3xx and the manual loop
+    // below stores per-hop cookies and follows (max 5). Engine-internal
+    // following would swallow intermediate Set-Cookie headers invisibly.
+    const req = { method, headers, body: opts.body, redirect: opts.redirect || "manual" };
 
     const logEntry = {
       id: global.FlashUtil.uid("req"),
@@ -3028,6 +3132,11 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       if (out.status >= 500 && out.status <= 599 && shouldFallback(null, out.status) && (s.fallbackEnabled !== false) && s.fallbackUrl) {
         throw Object.assign(new Error("HTTP " + out.status + " (fallback trigger)"), { __status: out.status, __resp: out });
       }
+      // Clean truncation (relay cut the stream, framing stayed valid):
+      // retry elsewhere instead of rendering a hollow page.
+      if (looksTruncated(out, kindCtx)) {
+        throw new Error("truncated response via relay (retrying elsewhere)");
+      }
       return out;
     }
 
@@ -3055,32 +3164,38 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
       }
       for (const wispUrl of candidates) {
         for (let a = 0; a <= mainRetries; a++) {
+          const a0 = performance.now();
           try {
             const out = await attemptOnce(engine, wispUrl);
             return done(out, engine, candidates.indexOf(wispUrl) > 0 ? "(pool)" : "");
           } catch (e) {
             // 5xx-trigger errors carry the response; anything else is a throw.
             lastErr = e;
-            markFailed(host, wispUrl);
+            markFailed(host, wispUrl, e);
             logEntry.error = String((e && e.message) || e).slice(0, 300);
             logEntry.engine = engine + "(failed)";
             const qualifies = shouldFallback(e, e && e.__status);
             if (!qualifies) break; // error triggers say: don't retry/fallback this class
-            if (a < mainRetries && retryDelay) await sleep(retryDelay);
+            // Backoff only when the attempt actually cost time (blackholes).
+            // Instant failures (refused/DNS/fast errors) retry immediately
+            // instead of sleeping through the delay for nothing.
+            if (a < mainRetries && retryDelay && performance.now() - a0 > 1500) await sleep(retryDelay);
           }
         }
       }
       // Fallback relay: same engine, configured fallback URL, own retry budget.
       if (s.fallbackEnabled !== false && s.fallbackUrl) {
         for (let b = 0; b <= fbRetries; b++) {
+          const b0 = performance.now();
           try {
             const out = await attemptOnce(engine, s.fallbackUrl);
             return done(out, engine, "(fallback)");
           } catch (e) {
             lastErr = e;
+            markFailed(host, s.fallbackUrl, e);
             logEntry.error = String((e && e.message) || e).slice(0, 300);
             logEntry.engine = engine + "(fallback-failed)";
-            if (b < fbRetries && retryDelay) await sleep(retryDelay);
+            if (b < fbRetries && retryDelay && performance.now() - b0 > 1500) await sleep(retryDelay);
           }
         }
       }
@@ -3227,6 +3342,79 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
     } catch {}
   }
 
+  // Transport self-test (diagnostics): full chain against example.com with
+  // per-layer PASS/FAIL — boot, handshake, request, rewrite, iframe. Bounded;
+  // failures name the layer. Traffic lands in the request log like normal.
+  async function selfTest() {
+    const out = { at: new Date().toISOString(), steps: {}, pass: false };
+    const step = async (name, ms, fn) => {
+      const t0 = performance.now();
+      try {
+        const detail = await withTimeout(Promise.resolve().then(fn), ms, name);
+        out.steps[name] = { pass: true, ms: Math.round(performance.now() - t0), detail: detail == null ? "ok" : String(detail).slice(0, 200) };
+      } catch (e) {
+        out.steps[name] = { pass: false, ms: Math.round(performance.now() - t0), detail: String((e && e.message) || e).slice(0, 200) };
+      }
+      return out.steps[name].pass;
+    };
+    const target = "https://example.com/";
+    await step("transport", 1000, () => {
+      if (!global.FlashTransport || !global.FlashRewrite) throw new Error("transport modules missing");
+      return "modules present";
+    });
+    const s = settings();
+    const relay = (s.poolEnabled && s.poolList && s.poolList.length ? s.poolList[0] : s.wispUrl) || s.wispUrl;
+    await step("epoxyInit", EPOXY_TIMEOUT_MS + 5000, async () => {
+      await ensureEpoxy(relay);
+      return "client ready";
+    });
+    await step("libcurlInit", CDN_TIMEOUT_MS * 2 + WASM_TIMEOUT_MS + 5000, async () => {
+      await ensureLibcurl(relay);
+      return "ready";
+    });
+    await step("wispHandshake", 10000, async () => {
+      await handshakeOnce(relay);
+      return "socket+handshake ok";
+    });
+    let resp = null;
+    await step("httpsRequest", 60000, async () => {
+      resp = await fetchViaTransport(target, { kind: "navigate" });
+      if (!resp || !resp.body || !resp.body.length) throw new Error("empty body");
+      return resp.status + " " + resp.body.length + "B via " + resp.engine;
+    });
+    await step("htmlResponse", 1000, () => {
+      if (!resp) throw new Error("no response (request step failed)");
+      const ct = String((resp.headers["content-type"] || "")).split(";")[0];
+      const text = new TextDecoder().decode(resp.body.slice(0, 2000)).toLowerCase();
+      if (!/html/.test(ct) && text.indexOf("<html") === -1) throw new Error("not HTML: " + (ct || "unknown-type"));
+      return ct || "sniffed-html";
+    });
+    let html = "";
+    await step("htmlRewrite", 8000, async () => {
+      if (!resp) throw new Error("no response (request step failed)");
+      const base = await global.FlashRewrite.renderBase(resp.body, resp.finalUrl, { tabId: "selftest", settings: settings() });
+      html = base.srcdoc || "";
+      if (!html || html.indexOf("data-flash") === -1) throw new Error("runtime not injected");
+      return html.length + " chars, runtime injected";
+    });
+    await step("iframeBoot", 10000, async () => {
+      if (!html) throw new Error("no rewritten html (rewrite step failed)");
+      await new Promise((resolve, reject) => {
+        const f = document.createElement("iframe");
+        f.setAttribute("sandbox", "allow-scripts");
+        f.style.cssText = "position:fixed;width:2px;height:2px;left:-10px;top:-10px;visibility:hidden;";
+        const to = setTimeout(() => { try { f.remove(); } catch {} reject(new Error("iframe load timeout")); }, 9000);
+        f.onload = () => { clearTimeout(to); try { f.remove(); } catch {} resolve(); };
+        f.onerror = () => { clearTimeout(to); try { f.remove(); } catch {} reject(new Error("iframe error")); };
+        document.body.appendChild(f);
+        try { f.srcdoc = html; } catch (e) { clearTimeout(to); try { f.remove(); } catch {} reject(e); }
+      });
+      return "srcdoc parsed, load fired";
+    });
+    out.pass = Object.keys(out.steps).every((k) => out.steps[k].pass);
+    return out;
+  }
+
   // Concurrency budgets for the renderer (GUST parity: idle/active steppers).
   function concurrency() {
     const s = settings();
@@ -3247,6 +3435,9 @@ window.FlashInjectedCSS = ".vbrand { display: inline-flex; align-items: center; 
     concurrency,
     warmup,
     backgroundBenchmark,
+    selfTest,
+    // Internal hooks (reliability machinery; tested, not public API).
+    _internal: { looksTruncated, relayBad, noteRelayFail, noteRelayOk, markFailed, markOk },
   };
 })(typeof window !== "undefined" ? window : globalThis);
 
@@ -3748,6 +3939,25 @@ try{
   Object.defineProperty(navigator,"userAgent",{get:function(){return _finalUA;},configurable:true});
 }catch(e){}
 try{Object.defineProperty(document,"cookie",{get:function(){return "";},set:function(){},configurable:true});}catch(e){}
+// --- storage shim: sandboxed opaque-origin frames throw on ANY localStorage
+// access, which crashes storage-touching pages outright. Ephemeral in-memory
+// shims (nothing persists, matching the isolated model) keep them running.
+try{
+  function _memStore(){
+    var d={};
+    return {
+      getItem:function(k){var kk=String(k);return Object.prototype.hasOwnProperty.call(d,kk)?d[kk]:null;},
+      setItem:function(k,v){d[String(k)]=String(v);},
+      removeItem:function(k){delete d[String(k)];},
+      clear:function(){d={};},
+      key:function(i){var ks=Object.keys(d);i=+i||0;return (i>=0&&i<ks.length)?ks[i]:null;},
+      get length(){return Object.keys(d).length;}
+    };
+  }
+  var _ls=null,_ss=null;
+  try{Object.defineProperty(window,"localStorage",{get:function(){if(!_ls)_ls=_memStore();return _ls;},configurable:true});}catch(e){}
+  try{Object.defineProperty(window,"sessionStorage",{get:function(){if(!_ss)_ss=_memStore();return _ss;},configurable:true});}catch(e){}
+}catch(e){}
 // --- document.write guard: legal during initial parse, but ads calling it
 // after load would wipe the whole tunneled document into a blank page.
 try{
@@ -6094,6 +6304,21 @@ msg("ready",{url:location.href,title:document.title});
   "use strict";
 
   const ENTRIES = [
+    {
+      v: "1.2.13", date: "2026-10-02",
+      items: [
+        "Cookies actually persist now: engines return raw redirects so per-hop Set-Cookie headers reach the jar (logins and sessions work)",
+        "Redirects still followed manually (max 5) with cookies captured at every hop",
+      ],
+    },
+    {
+      v: "1.2.12", date: "2026-10-02",
+      items: [
+        "Caught the flapping relay: truncated responses are detected and retried elsewhere instead of rendering hollow pages",
+        "Relay reliability tracking: repeated failures demote a relay everywhere (across sessions) until it proves healthy; successes forgive instantly",
+        "Pool pruned to DNS-verified relays only, with one-time migration for saved pools",
+      ],
+    },
     {
       v: "1.2.11", date: "2026-10-02",
       items: [
@@ -9812,6 +10037,21 @@ msg("ready",{url:location.href,title:document.title});
     });
     on("reqFilter", "input", () => global.FlashLog.render());
     on("reqClear", "click", () => global.FlashLog.clear());
+    on("btnSelfTest", "click", async () => {
+      const btn = $("btnSelfTest");
+      toast("Running transport self-test (example.com)…");
+      if (btn) btn.disabled = true;
+      try {
+        const out = await global.FlashTransport.selfTest();
+        const bad = Object.keys(out.steps).filter((k) => !out.steps[k].pass);
+        toast(out.pass ? "Self-test: all layers PASS" : "Self-test FAIL: " + bad.join(", "));
+      } catch (e) {
+        toast("Self-test error: " + String((e && e.message) || e).slice(0, 100));
+      } finally {
+        if (btn) btn.disabled = false;
+        global.FlashLog.render();
+      }
+    });
     on("btnInspect", "click", () => global.FlashInspector.inspectActive());
     on("btnPick", "click", () => {
       if (global.FlashInspector.isPicking()) global.FlashInspector.stopPicker();

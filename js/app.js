@@ -926,6 +926,21 @@
     });
     on("reqFilter", "input", () => global.FlashLog.render());
     on("reqClear", "click", () => global.FlashLog.clear());
+    on("btnSelfTest", "click", async () => {
+      const btn = $("btnSelfTest");
+      toast("Running transport self-test (example.com)…");
+      if (btn) btn.disabled = true;
+      try {
+        const out = await global.FlashTransport.selfTest();
+        const bad = Object.keys(out.steps).filter((k) => !out.steps[k].pass);
+        toast(out.pass ? "Self-test: all layers PASS" : "Self-test FAIL: " + bad.join(", "));
+      } catch (e) {
+        toast("Self-test error: " + String((e && e.message) || e).slice(0, 100));
+      } finally {
+        if (btn) btn.disabled = false;
+        global.FlashLog.render();
+      }
+    });
     on("btnInspect", "click", () => global.FlashInspector.inspectActive());
     on("btnPick", "click", () => {
       if (global.FlashInspector.isPicking()) global.FlashInspector.stopPicker();

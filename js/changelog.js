@@ -4,6 +4,21 @@
 
   const ENTRIES = [
     {
+      v: "1.2.13", date: "2026-10-02",
+      items: [
+        "Cookies actually persist now: engines return raw redirects so per-hop Set-Cookie headers reach the jar (logins and sessions work)",
+        "Redirects still followed manually (max 5) with cookies captured at every hop",
+      ],
+    },
+    {
+      v: "1.2.12", date: "2026-10-02",
+      items: [
+        "Caught the flapping relay: truncated responses are detected and retried elsewhere instead of rendering hollow pages",
+        "Relay reliability tracking: repeated failures demote a relay everywhere (across sessions) until it proves healthy; successes forgive instantly",
+        "Pool pruned to DNS-verified relays only, with one-time migration for saved pools",
+      ],
+    },
+    {
       v: "1.2.11", date: "2026-10-02",
       items: [
         "Pool pruned to 5 DNS-verified relays (8 dead hostnames removed) + one-time migration for saved pools",
