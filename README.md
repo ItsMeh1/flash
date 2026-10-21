@@ -50,7 +50,7 @@ legacy/               — archived single-file snapshots of the old build
   frame.on("titlechange", ({title}) => ...);
   frame.on("favicon",     ({favicon}) => ...);
   frame.on("progress",    ({stage}) => ...);             // start | commit | done
-  frame.on("load"|"error"|"open", fn);
+  frame.on("load"|"error"|"open"|"escape"|"openExternal", fn);
 </script>
 ```
 
@@ -101,5 +101,13 @@ Run a relay yourself (only if *you* want one — you don't need to):
   without a service worker; pages doing that fall through to a recapture
   (the engine detects the unclaimed frame load and puts the proxied page
   back — a notice fires on the `escape` event).
+- **Bot-check sites are structurally out of reach.** Hosts that front their
+  pages with a Cloudflare-style verifier (play.blooket.com, some ticketing
+  and gaming sites) return "Just a moment…" to any non-browser client —
+  the checker can't run inside a sandboxed, cookie-less frame. The engine
+  detects those pages and swaps in a "human check" panel with an
+  *Open in your real browser* escape hatch (`openExternal` event; the UI
+  opens the URL as a normal browser tab). Swapping relays or IPs does not
+  help — the check rejects curl's TLS fingerprint itself.
 - The project deliberately keeps **zero** runtime server dependencies: CDN
   only as a fallback to the vendored libcurl asset.

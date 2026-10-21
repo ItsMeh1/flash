@@ -269,6 +269,7 @@ function newTab(url) {
     }
   });
   t.frame.on("escape", () => toast("This site tried to break out of the tunnel — proxied view restored."));
+  t.frame.on("openExternal", (d) => { if (d && d.url) window.open(d.url, "_blank", "noopener"); });
   t.frame.on("progress", (d) => { if (d.stage === "start" && activeTab === t) document.body.classList.add("loading"); });
   t.frame.on("load", () => { if (activeTab === t) document.body.classList.remove("loading"); updNavButtons(t); });
   tabs.push(t);

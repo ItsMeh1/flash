@@ -1069,6 +1069,46 @@ function mediaShell(kind, url, bytes, mime, text) {
     + body + hydrate + "</body></html>";
 }
 
+/* Bot-check pages ("Just a moment…", turnstile, etc.) are served as HTML
+ * but can never pass inside a sandboxed curl frame — hosts like Blooket
+ * block non-browser visitors outright. Detect and swap in a friendly
+ * shell with a real-browser escape hatch. */
+function isChallengePage(text) {
+  const head = String(text).slice(0, 4096);
+  return /<title>\s*.{0,10}?(just a moment|attention required|please wait|checking your browser)|cf[-_]chl|challenge-platform|turnstile|__cf|cf-browser-verification|verify (?:that )?you.{0,4}(?:human|real)|px-captcha|enable javascript and cookies|browser verification/i.test(head);
+}
+
+function shellChallenge(url, frame) {
+  let host = url;
+  let panelUrl = url;
+  try { host = new URL(url).host || url; } catch (e) {}
+  try { panelUrl = new URL(url).origin + new URL(url).pathname + (new URL(url).search || ""); } catch (e) {}
+  const safeUrl = esc(panelUrl);
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Human check — ' + esc(host) + "</title>"
+    + "<style>html,body{margin:0;background:#0d0f12;color:#cdd2db;font:14px/1.6 'Space Grotesk',system-ui,sans-serif}"
+    + "main{max-width:560px;margin:0 auto;padding:48px 24px}"
+    + ".eb{display:inline-block;font:600 11px 'JetBrains Mono',monospace;letter-spacing:.08em;color:#f4b57a;background:#f4b57a14;border:1px solid #f4b57a44;border-radius:999px;padding:4px 12px;margin-bottom:16px}"
+    + "b{font-size:22px;font-weight:600;letter-spacing:-.4px;color:#e8eaee;display:block;margin-bottom:8px}"
+    + "p{margin:6px 0;white-space:pre-wrap}code{font:11.5px 'JetBrains Mono',monospace;background:#161a20;border:1px solid #232831;border-radius:8px;padding:3px 8px;color:#8b919c;word-break:break-all}"
+    + "small{color:#8b919c}button{margin:20px 14px 0 0;padding:11px 24px;border:0;border-radius:10px;background:#f4b57a;color:#2f1b04;font:600 14px 'Space Grotesk',sans-serif;cursor:pointer}"
+    + ".ghost{background:#161a20;color:#cdd2db;border:1px solid #232831}"
+    + "</style></head><body><main>"
+    + '<div class="eb">human check</div>'
+    + "<b>" + esc(host) + " runs a browser verifier</b>"
+    + "<p>This site puts a Cloudflare-style robot check in front of the page. It only passes for fully verified browsers, and it can't run inside a sandboxed, cookie-less frame — so the tunnel gets a \"Just a moment…\" page instead of the real site.</p>"
+    + "<p><small>Requested: <code>" + safeUrl + "</code></small></p>"
+    + '<p><small>relay <code>' + esc(Flash.relay || "auto") + "</code></small></p>"
+    + '<button id="fbypass">Open in your real browser ↗</button>'
+    + '<button id="frel" class="ghost">Try through the tunnel again</button>'
+    + "<p><small>Opening it that way leaves the playground — the page loads directly with normal browser rules, cookies, and history.</small></p>"
+    + "<script>(function(){\"use strict\";"
+    + "var TAB=" + JSON.stringify(frame ? frame.id : 0) + ",U=" + JSON.stringify(panelUrl) + ";"
+    + 'try{document.getElementById("fbypass").addEventListener("click",function(){try{parent.postMessage({__flash:1,tab:TAB,type:"openExternal",data:{url:U}},\'*\')}catch(e){}});}catch(e){}'
+    + 'try{document.getElementById("frel").addEventListener("click",function(){try{parent.postMessage({__flash:1,tab:TAB,type:"reload",data:{}},\'*\')}catch(e){}});}catch(e){}'
+    + "})();</" + "script>"
+    + "</main></body></html>";
+}
+
 /* Navigation failure shell (in-page, with a Reload wired straight to the
  * frame via postMessage — no runtime needed). */
 function shellError(url, err, frame) {
@@ -1389,7 +1429,16 @@ class Frame {
 
         const kind = classify(ctype, resp.body);
         if (kind === "html") {
-          html = rewritePage(decodeBody(resp.body, ctype), finalUrl, this.id);
+          const text = decodeBody(resp.body, ctype);
+          if (isChallengePage(text)) {
+            html = shellChallenge(finalUrl, this.id);
+            let chHost = finalUrl;
+            try { chHost = new URL(finalUrl).host || finalUrl; } catch (e) {}
+            this._title = "Human check — " + chHost;
+            this.emit("titlechange", { url: this.url, title: this._title });
+          } else {
+            html = rewritePage(text, finalUrl, this.id);
+          }
         } else if (kind === "text") {
           const text = decodeBody(resp.body, ctype);
           html = mediaShell("text", finalUrl, null, null, text);
@@ -1453,6 +1502,14 @@ class Frame {
           if (typeof global.__flashOpenNewTab === "function") global.__flashOpenNewTab(openUrl);
           else this.emit("open", { url: openUrl });
         }
+        break;
+
+      case "openExternal":
+        // From internal shells (bot-check page etc.): open the URL with the
+        // real browser, outside the tunnel. Never triggered by page content.
+        if (!data.url) break;
+        const extUrl = String(data.url);
+        if (/^https?:/i.test(extUrl)) this.emit("openExternal", { url: extUrl });
         break;
 
       case "meta": {
