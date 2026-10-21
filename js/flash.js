@@ -1084,7 +1084,7 @@ function shellChallenge(url, frame) {
   try { host = new URL(url).host || url; } catch (e) {}
   try { panelUrl = new URL(url).origin + new URL(url).pathname + (new URL(url).search || ""); } catch (e) {}
   const safeUrl = esc(panelUrl);
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Human check — ' + esc(host) + "</title>"
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Human check — ' + esc(host) + '</title><link rel="icon" href="data:,"></head>'
     + "<style>html,body{margin:0;background:#0d0f12;color:#cdd2db;font:14px/1.6 'Space Grotesk',system-ui,sans-serif}"
     + "main{max-width:560px;margin:0 auto;padding:48px 24px}"
     + ".eb{display:inline-block;font:600 11px 'JetBrains Mono',monospace;letter-spacing:.08em;color:#f4b57a;background:#f4b57a14;border:1px solid #f4b57a44;border-radius:999px;padding:4px 12px;margin-bottom:16px}"
@@ -1116,7 +1116,7 @@ function shellError(url, err, frame) {
   try { host = new URL(url).host || url; } catch (e) {}
   const detail = String((err && err.message) || err);
   const isTransport = /timed out|tunnel|relay|wisp|websocket|libcurl|network/i.test(detail);
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Can\'t reach ' + esc(host) + "</title>"
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Can\'t reach ' + esc(host) + '</title><link rel="icon" href="data:,"></head>'
     + "<style>html,body{margin:0;background:#0d0f12;color:#cdd2db;font:14px/1.6 'Space Grotesk',system-ui,sans-serif}"
     + "main{max-width:560px;margin:0 auto;padding:48px 24px}"
     + ".eb{display:inline-block;font:600 11px 'JetBrains Mono',monospace;letter-spacing:.08em;color:#f4707a;background:#f4707a14;border:1px solid #f4707a44;border-radius:999px;padding:4px 12px;margin-bottom:16px}"
@@ -1140,12 +1140,12 @@ function shellError(url, err, frame) {
 /* flash:// internal pages (no network). Rendered through the same runtime
  * so anchors/forms/routing behave identically to real pages. */
 function newtabDoc() {
-  return '<html><head><meta charset="utf-8"><title>FlashNext</title></head>'
+  return '<html><head><meta charset="utf-8"><title>FlashNext</title><link rel="icon" href="data:,"></head>'
     + '<body style="margin:0;min-height:100vh;display:grid;place-items:center;align-content:center;gap:26px;background:#0d0f12;font:14px/1.5 \'Space Grotesk\',system-ui,sans-serif;color:#cdd2db;text-align:center">'
     + "<div><div style=\"font-size:52px;letter-spacing:-3px;font-weight:700;color:#5ec8f2\">Flash</div>"
     + '<div style="color:#8b919c;font-size:13.5px">fully client-side · libcurl over WISP · zero servers</div></div>'
     + '<form action="flash://search" method="get" style="width:min(560px,84vw)">'
-    + '<input name="q" placeholder="Search or type an address" autofocus style="width:100%;box-sizing:border-box;height:54px;border:1px solid #232831;border-radius:27px;background:#161a20;color:#e8eaee;font:500 16px \'Space Grotesk\',sans-serif;padding:0 22px;outline:none;text-align:center">'
+    + '<input name="q" placeholder="Search or type an address" style="width:100%;box-sizing:border-box;height:54px;border:1px solid #232831;border-radius:27px;background:#161a20;color:#e8eaee;font:500 16px \'Space Grotesk\',sans-serif;padding:0 22px;outline:none;text-align:center">'
     + "</form>"
     + '<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;max-width:640px">'
     + ["wikipedia.org", "example.com", "github.com", "developer.mozilla.org", "arxiv.org"]
@@ -1191,7 +1191,24 @@ function historyDoc(frame) {
     + "<script>(function(){\"use strict\";"
     + "var TAB=" + JSON.stringify(tabId) + ";"
     + 'document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[data-url]"):null;if(a&&a.getAttribute("data-url")){e.preventDefault();e.stopPropagation();parent.postMessage({__flash:1,tab:TAB,type:"navigate",data:{url:a.getAttribute("data-url")}},"*")}},true);'
-    + ")();</" + "script></body></html>";
+    + "})();</" + "script></body></html>";
+}
+
+/* Internal pages get the same runtime as remote ones (form submit
+ * interception, link capture, meta reporting) — but none of the remote-page
+ * rewriting. The runtime script must land before any page-owned script. */
+function injectInternalDoc(docHtml, baseUrl, tabId) {
+  try {
+    const doc = new DOMParser().parseFromString(docHtml, "text/html");
+    const rt = doc.createElement("script");
+    rt.textContent = buildRuntime({ baseUrl, tabId: tabId || 0 });
+    doc.documentElement.insertBefore(rt, doc.documentElement.firstChild);
+    const fav = doc.createElement("link");
+    fav.setAttribute("rel", "icon");
+    fav.setAttribute("href", "data:,");
+    (doc.head || doc.documentElement).appendChild(fav);
+    return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  } catch (e) { return docHtml; }
 }
 
 function internalDoc(target, frame) {
@@ -1408,7 +1425,7 @@ class Frame {
     try {
       let html;
       if (isInternal) {
-        html = internalDoc(target, this);
+        html = injectInternalDoc(internalDoc(target, this), target, this.id);
       } else {
         const prev = this.i > 0 && /^https?:/i.test(this.urls[this.i - 1]) ? this.urls[this.i - 1] : "";
         const resp = await Flash.request(target, {
