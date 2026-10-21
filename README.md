@@ -1,91 +1,96 @@
-# ⚡ FlashNext
+# FlashNext
 
-A **fully static, single-file web proxy**: no servers, no ServiceWorkers, no
-install. Open one HTML file and browse — every request tunnels through a
-**WISP WebSocket relay** with **TLS inside WebAssembly**, so filters only see
-`wss://` traffic. Original clean-room code (prefix `__flash`, storage
-`flash:*`); architecture inspired by [GUST](https://github.com/nautilus-os/gust).
+A **Scramjet-style, 100% client-side** web engine built with a fully static
+build of [libcurl.js](https://github.com/ading2210/libcurl.js) — **no
+self-hosted server anywhere**. Everything here is static files; the whole
+folder works straight from `file://`, GitHub Pages, or any dumb host.
 
 ```
-┌──────────┐  WISP (one WebSocket)   ┌────────┐  real TLS  ┌─────────────┐
-│  Flash   │ ──────────────────────► │ WISP   │ ─────────► │ example.com │
-│ (1 HTML) │  opaque binary frames   │ relay  │  end-to-end│             │
-└──────────┘                         └────────┘            └─────────────┘
+index.html            — browser UI (tabs, omnibox, request log)
+js/flash.js           — FlashNext engine: transport + page rewriting + runtime
+vendor/libcurl_full.js — static libcurl.js (libcurl → WASM, WASM inlined)
+legacy/               — archived single-file snapshots of the old build
 ```
 
-A file, not a site: open as `file://`, host statically anywhere, wrap in
-`svg/site.svg`, rename freely, cloak into `about:blank`.
+## How it works
 
-## How a page loads
+1. Every page load is fetched by **libcurl running as WASM inside your
+   browser** — TLS terminates in-browser while the raw TCP packets ride a
+   single WebSocket to a public [WISP](https://github.com/MercuryWorkshop/wisp-protocol)
+   relay (Mercury Workshop & friends run those — you host nothing, and the
+   relay never sees plaintext).
+2. The HTML is rewritten in-browser: URLs absolutized, scripts/stylesheets
+   stashed, CSP & refresh escapes stripped.
+3. The rewritten document loads into a **sandboxed blob iframe** with an
+   injected runtime that bridges clicks, forms, location, history, `fetch`,
+   `XMLHttpRequest`, `WebSocket`, `EventSource` and all subresource loads
+   back over postMessage — everything crosses the tunnel, nothing leaks.
 
-1. Omnibox input → URL (or Brave / Bing / DuckDuckGo / Custom search).
-2. Adblock check → block page if matched.
-3. Fetch over WISP (`js/engine.js`): fastest relay first (pool + benchmark +
-   per-site failover), Auto engine (epoxy speed, libcurl fallback), retries +
-   fallback relay on 5xx / timeout / DNS.
-4. Rewrite (`js/render.js`): absolutize URLs, strip hostile tags, defuse
-   scripts/styles, inject the runtime (`js/sandbox.js`) first.
-5. Paint with scripts + CSS filled from the tunnel (bounded); images/frames
-   live-patch into the running page — it loads exactly once, never re-parses.
-6. Runtime traps (clicks, forms, `fetch`/XHR bridge, UA/cookie spoofing,
-   WebRTC guard) report back via `postMessage`; non-HTML renders in viewers.
+## The public API (Scramjet-style)
 
-## Using it
+```html
+<script src="vendor/libcurl_full.js"></script>
+<script src="js/flash.js"></script>
+<div id="viewport"></div>
+<script>
+  const frame = Flash.attach(document.querySelector("#viewport")); // div → working page
+  await frame.goto("https://example.com");
 
-Tabs + omnibox + shields button + bookmark bar + **AI Assistant** (free keyless
-AI online, on-device brain offline) + **Diagnostics** (requests, inspector,
-metrics). Internal pages: `flash://newtab|settings|history|bookmarks|watch|
-store|about` (`home` → newtab, `help` → about). YouTube links open in the
-built-in theater (Piped fallback). Private by default (history off).
+  frame.reload();
+  frame.back();
+  frame.forward();
 
-## Patcher
+  frame.url;       // current URL
+  frame.title;     // page title
+  frame.favicon;   // data: URL of the favicon
+  frame.history;   // URL stack for this div
 
-`patcher.html` builds custom builds offline: 65 flags across 15 categories,
-per-category Select all / None. Unchecked flags lock defaults + hide Settings
-sections. All local — fetch-or-drop in, download out.
-
-## Develop
-
-```bash
-open FlashNext.html            # just use it (file://, no server)
-python3 tools/build-single-file.py   # rebuild after editing shell.html / css/ / js/
-python3 -m http.server 8000    # optional local hosting
+  frame.on("navigate",    ({url}) => console.log("going to", url));
+  frame.on("urlchange",   ({url}) => document.title = url);
+  frame.on("titlechange", ({title}) => ...);
+  frame.on("favicon",     ({favicon}) => ...);
+  frame.on("progress",    ({stage}) => ...);             // start | commit | done
+  frame.on("load"|"error"|"open", fn);
+</script>
 ```
 
-Never edit `FlashNext.html` — it's generated. Sources: `shell.html` +
-`css/flash.css` + `js/` (engine, render, sandbox, tabs, store, settings,
-internal, assistant, suggest, tutorial, extensions, …). WASM engines + PDF.js
-stay on CDN (lazy, `file://`-safe).
+Engine-grade utilities:
 
-Default pool (DNS-verified, fastest-first after Benchmark):
-`wisp.mercurywork.shop`, `wisp.terbiumon.top/wisp`, `nebulaproxy.io/wisp`,
-`definitelyscience.com/wisp`, `invisiproxy.com/wisp`. Self-host with
-[wisp-server-python](https://github.com/MercuryWorkshop/wisp-protocol).
+```js
+await Flash.init();                       // pre-warm libcurl + relay dial
+const res = await Flash.request(url, {
+  method, headers, body,                  // fetch-like
+});                                       // → {status, headers, body(Uint8Array), ok}
+Flash.onLog(fn);                          // per-request diagnostics feed
+Flash.setStatusWatcher(fn);               // none | booting | ready | error
+Flash.resolveInput("example.com");        // address-bar resolution
+```
 
-## Tech
+`flash://` internal URLs work inside any frame: `flash://newtab`,
+`flash://history`, `flash://about`, and `flash://search?q=…` (a form →
+search handoff, the same way a URL bar treats a bare query).
 
-| Piece | Choice |
-|---|---|
-| Engines | Epoxy 2.1.19-1 (fast) + libcurl.js 0.7.1 (compatible), Auto default |
-| Tunnel | WISP over WebSocket, one socket, dumb relay, end-to-end TLS |
-| PDF | pdfjs-dist 4.2.67 (CDN, lazy) |
-| Storage | localStorage `flash:*` · Workers: **none, ever** |
+## Configure
 
-## Features
+```js
+window.FLASH_CONFIG = {
+  relays: ["wss://your-own-wisp-relay/"],   // optional; defaults to public pool
+  requestTimeoutMs: 40000,
+  searchEngineUrl: "https://search.brave.com/search?q=%s",
+};
+```
 
-- Tabs (reorder, mute, context menu), omnibox + suggestions, bookmarks + favorites
-- Adblock + cosmetic + custom rules, per-site pause, split UA spoof, WebRTC guard
-- Toggleable PDF/image/video/audio/text viewers, per-tab cache, fallback relay
-- 10-language UI (RTL), themes + extension store, tutorial tour, editable shortcuts
-- ~461KB raw (~128KB gzip) — ~8× smaller than GUST's 3693KB
+Run a relay yourself (only if *you* want one — you don't need to):
+[wisp-server-python](https://github.com/MercuryWorkshop/wisp-server-python).
 
-## Limits
+## Notes & limits
 
-- In-page WebSockets ride the bridge (may lag); no ServiceWorkers in pages.
-- Very JS-heavy SPAs can have edge cases — use the omnibox for stubborn links.
-- Huge videos fetch whole-file; CDN WASM needs network on first use.
-
-## Credits
-
-GUST (Nautilus Labs) for the architecture · Mercury Workshop (WISP + Epoxy) ·
-ading2210 (libcurl.js) · Mozilla (PDF.js). Flash code: GPL-3.0, see `LICENSE`.
+- Pages execute through a hand-rolled replay bridge; some sites with very
+  exotic script loading (`document.write`, exotic inline module graphs,
+  WebSocket subprotocol edge cases) may misbehave.
+- Media is buffered (not streamed) across the bridge before the player
+  takes over.
+- `location.href =` assignments can't be intercepted by any proxy engine
+  without a service worker; pages doing that fall through to a recapture.
+- The project deliberately keeps **zero** runtime server dependencies: CDN
+  only as a fallback to the vendored libcurl asset.

@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FlashNext</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#050608;--bar:#0d0f12;--pn:#12151a;--fld:#161a20;--ln:#232831;--tx:#e8eaee;--mut:#8b919c;--acc:#5ec8f2;--blu:#4a9eff;--ok:#34d399;--hov:#ffffff12;--sh:#000000aa}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#e4e7ee;--bar:#f6f7fa;--pn:#fff;--fld:#eceef3;--ln:#d9dde6;--tx:#14171d;--mut:#667085;--acc:#0b9ed8;--blu:#2563eb;--ok:#059669;--hov:#00000010;--sh:#00000033}}
+:root[data-theme="light"]{--bg:#e4e7ee;--bar:#f6f7fa;--pn:#fff;--fld:#eceef3;--ln:#d9dde6;--tx:#14171d;--mut:#667085;--acc:#0b9ed8;--blu:#2563eb;--ok:#059669;--hov:#00000010;--sh:#00000033}
+*{box-sizing:border-box}
+html{height:100%}
+body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.5 "Space Grotesk",-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+.app{display:flex;flex-direction:column;height:100%}
+
+/* top row: tabs */
+.top{display:flex;align-items:center;gap:8px;padding:8px 14px;min-height:56px}
+.tabs{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1}
+.tabs::-webkit-scrollbar{display:none}
+.k{display:flex;align-items:center;gap:9px;height:40px;padding:0 12px;border-radius:11px;border:1px solid transparent;background:var(--hov);color:var(--mut);font-weight:500;font-size:13.5px;white-space:nowrap;cursor:pointer;flex:1 1 auto;min-width:104px;max-width:240px;overflow:hidden;transition:background .12s,border-color .12s}
+.k:hover{border-color:var(--ln);color:var(--tx)}
+.k.on{color:var(--tx);background:var(--pn);border-color:var(--ln);box-shadow:0 1px 6px #00000040}
+.k span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.k i{width:16px;height:16px;border-radius:4px;background:var(--fld);flex:none;display:grid;place-items:center;font-size:9.5px;font-weight:700;font-style:normal;color:var(--mut);background-size:cover;background-position:center}
+.k .x{margin-left:auto;opacity:0;border-radius:50%;width:18px;height:18px;display:inline-grid;place-items:center;flex:none;transition:opacity .12s}
+.k:hover .x,.k.on .x{opacity:.6}
+.k .x:hover{opacity:1;background:var(--hov)}
+.k .x svg{width:10px;height:10px}
+.plus{display:grid;place-items:center;flex:none;height:40px;min-width:40px;padding:0 10px;border-radius:11px;border:1px solid var(--ln);background:transparent;color:var(--mut);cursor:pointer}
+.plus:hover{background:var(--hov);color:var(--tx)}
+
+/* toolbar */
+.tbw{position:relative;z-index:5}
+.tb{display:flex;align-items:center;gap:8px;height:68px;padding:0 20px;background:var(--bar);border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)}
+.ib{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--tx);border:1px solid transparent;background:none;cursor:pointer;flex:none;transition:.15s}
+.ib:hover{background:var(--hov)}
+body.loading #btnReload svg{animation:flashspin .9s linear infinite}
+@keyframes flashspin{to{transform:rotate(360deg)}}
+.ib.on{border-color:var(--blu);background:color-mix(in srgb,var(--blu) 14%,transparent);color:var(--acc)}
+.ib[disabled]{opacity:.35;pointer-events:none}
+.omni{position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:50px;margin:0 8px;padding:0 8px 0 14px;border-radius:25px;background:var(--fld);border:1px solid transparent;transition:.2s}
+.omni:focus-within{border-color:var(--blu);box-shadow:0 0 0 4px color-mix(in srgb,var(--blu) 20%,transparent)}
+.lk{display:flex;align-items:center;gap:6px;color:var(--mut);cursor:pointer;font-size:12px;font-weight:600;padding:5px 8px 5px 4px;border-radius:14px;white-space:nowrap}
+.lk svg{width:17px;height:17px}
+.lk span{display:none}
+.lk.flash{color:var(--acc)}
+.addr{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--tx);font:500 16px "Space Grotesk",sans-serif}
+.addr::placeholder{color:var(--mut)}
+.go{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#04202c;display:grid;place-items:center;flex:none;border:0;cursor:pointer}
+.go svg{width:17px;height:17px;stroke-width:2.6}
+.pop{position:absolute;top:76px;z-index:9;display:none;background:var(--pn);border:1px solid var(--ln);border-radius:16px;box-shadow:0 20px 50px var(--sh);overflow:hidden}
+.pop.show{display:block}
+.mp{right:20px;width:270px;padding:6px}
+.mp .mr{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer;font-weight:500;font-size:14px}
+.mp .mr:hover{background:var(--hov)}
+.mp .mr svg{color:var(--mut);width:17px;height:17px}
+.mp .mr span{flex:1}
+.hp{left:12px;width:375px}
+.ph{display:flex;align-items:center;gap:14px;padding:16px 18px;border-bottom:1px solid var(--ln)}
+.ph .bx{width:46px;height:46px;border-radius:12px;background:var(--fld);display:grid;place-items:center;color:var(--acc)}
+.ph b{display:block;font-size:16px;line-height:1.2}.ph small{color:var(--mut);font-size:12.5px}
+.pa{display:flex;gap:10px;padding:12px 18px}
+.pa span{flex:1;display:flex;gap:8px;justify-content:center;align-items:center;height:38px;border-radius:10px;border:1px solid var(--ln);font-size:13.5px;cursor:pointer}
+.pa span:hover{background:var(--hov)}.pa svg{width:14px;height:14px}
+#histPopList{max-height:300px;overflow:auto}
+.hrow{display:flex;align-items:center;gap:12px;padding:11px 18px;border-bottom:1px solid var(--ln);cursor:pointer}
+.hrow:last-child{border-bottom:0}
+.hrow:hover{background:var(--hov)}
+.hico{width:18px;height:18px;border-radius:5px;background:var(--fld);display:grid;place-items:center;font-size:10px;font-weight:700;color:var(--mut);flex:none}
+.hrow div{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow time{color:var(--mut);font-size:12px;flex:none;font-family:"JetBrains Mono",monospace}
+
+/* main */
+.main{flex:1;min-height:0;display:flex;gap:14px;padding:14px}
+.page{flex:1;min-width:0;border-radius:14px;overflow:hidden;position:relative;background:var(--pn);border:1px solid var(--ln)}
+.phost{position:absolute;inset:0;display:none}
+.phost.on{display:block}
+
+/* devtools */
+.devp{display:flex;flex-direction:column;width:min(440px,42%);flex:none;border-radius:14px;background:var(--pn);border:1px solid var(--ln);overflow:hidden}
+@media(max-width:1000px){.devp{display:none!important}}
+.dh{display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid var(--ln)}
+.dh b{font-size:15px;flex:none}
+.dh .f{flex:1;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--fld);color:var(--mut);font:12px "JetBrains Mono",monospace;overflow:hidden;white-space:nowrap}
+.dh .f svg{width:13px;height:13px;flex:none}
+.dh .f.ok{color:var(--ok)}
+.dh .f.err{color:#f4707a}
+.dh>svg{color:var(--acc);width:17px;flex:none;cursor:pointer}
+.bx{flex:1;min-height:0;overflow:auto;padding:10px 12px;font:11.5px/1.7 "JetBrains Mono",monospace;color:var(--mut)}
+.bx .empty{color:var(--mut);padding:12px 4px}
+.req-row{display:flex;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--ln);font-size:11px;min-width:0}
+.badge{border-radius:6px;padding:1px 7px;min-width:40px;text-align:center;background:var(--fld);font-weight:700;flex:none}
+.badge.ok{background:#34d39922;color:var(--ok)}
+.badge.warn{background:#f5b94222;color:#f5b942}
+.badge.err{background:#f4707a22;color:#f4707a}
+.req-m{color:var(--mut);min-width:34px;flex:none}
+.req-u{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx)}
+.req-meta{color:var(--mut);white-space:nowrap;flex:none}
+.req-kind{color:var(--blu);white-space:nowrap;flex:none;font-weight:500}
+
+/* toast */
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);background:var(--pn);border:1px solid var(--ln);color:var(--tx);padding:10px 18px;border-radius:14px;font-size:13.5px;font-weight:500;opacity:0;transition:.2s;z-index:99;box-shadow:0 14px 40px var(--sh);max-width:84vw;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="bk" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+<symbol id="fw" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="rl" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></symbol>
+<symbol id="hm" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+<symbol id="lc" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="bz" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+<symbol id="dd" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="his" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
+<symbol id="tr" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="cd" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14"/></symbol>
+<symbol id="pl" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="ck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 9h.01M14 8h.01M10 14h.01M15 14.5h.01"/></symbol>
+</defs></svg>
+
+<div class="app">
+<div class="top">
+  <div class="tabs" id="tabStrip"></div>
+  <button class="plus" id="tabAdd" title="New tab"><svg><use href="#pl"/></svg></button>
+</div>
+
+<div class="tbw">
+  <div class="tb">
+    <button class="ib" id="btnBack" title="Back"><svg><use href="#bk"/></svg></button>
+    <button class="ib" id="btnFwd" title="Forward"><svg><use href="#fw"/></svg></button>
+    <button class="ib" id="btnReload" title="Reload"><svg><use href="#rl"/></svg></button>
+    <button class="ib" id="btnHome" title="Home"><svg><use href="#hm"/></svg></button>
+
+    <div class="omni">
+      <span class="lk flash" id="lockChip" title="Flash tunnel"><svg><use href="#lc"/></svg><span>tunnel</span></span>
+      <input class="addr" id="addr" placeholder="Search or enter address" autocomplete="off" spellcheck="false">
+      <button class="go" id="btnGo" title="Go"><svg><use href="#fw"/></svg></button>
+    </div>
+
+    <label class="ib" id="btnDev" title="Requests"><svg><use href="#cd"/></svg></label>
+    <label class="ib" id="btnMenu" title="Menu" style="cursor:pointer"><svg><use href="#dd"/></svg></label>
+  </div>
+
+  <div class="pop mp" id="menuPop">
+    <div class="mr" id="mNewTab"><svg><use href="#pl"/></svg><span>New tab</span></div>
+    <div class="mr" id="mHistory"><svg><use href="#his"/></svg><span>History</span></div>
+    <div class="mr" id="mAbout"><svg><use href="#bz"/></svg><span>About Flash</span></div>
+  </div>
+
+  <div class="pop hp" id="histPop">
+    <div class="ph"><span class="bx"><svg><use href="#his"/></svg></span><div><b>Recent History</b><small>Kept in memory · newest first</small></div></div>
+    <div id="histPopList"></div>
+    <div class="pa"><span id="histClear"><svg><use href="#tr"/></svg>Clear</span></div>
+  </div>
+</div>
+
+<div class="main">
+  <div class="page" id="pageArea"></div>
+
+  <aside class="devp" id="devPanel">
+    <div class="dh"><b>Requests</b><span class="f" id="engStatus"><svg><use href="#bz"/></svg>engine idle</span><svg id="reqClear" title="Clear log"><use href="#x"/></svg></div>
+    <div class="bx" id="reqLog"><div class="empty">No requests yet. Navigate somewhere.</div></div>
+  </aside>
+</div>
+</div>
+
+<div id="toast"></div>
+
+<script src="js/flash.js"></script>
+<script>
+(function () {
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const strip = (url) => { try { const u = new URL(url); return u.host.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch (e) { return url; } };
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+/* engine status chip */
+function setStatus() {
+  const el = $("engStatus");
+  const st = Flash.status;
+  el.className = "f" + (st === "ready" ? " ok" : st === "error" ? " err" : "");
+  const msgs = {
+    none: () => ["bz", "engine idle"],
+    booting: () => ["bz", "libcurl loading…"],
+    ready: () => ["lc", "libcurl ready · " + (Flash.relay ? new URL(Flash.relay).host : "relay auto")],
+    error: () => ["x", "engine error: " + (Flash.lastBootError || "unknown")],
+  };
+  const [icon, label] = (msgs[st] || msgs.none)();
+  el.innerHTML = '<svg><use href="#' + icon + '"/></svg>' + label;
+}
+Flash.setStatusWatcher(setStatus);
+
+/* request log */
+const reqLog = $("reqLog");
+const logRows = [];
+function logRow(e) {
+  const row = document.createElement("div");
+  row.className = "req-row";
+  const cls = !e.status ? "err" : e.status >= 500 || e.status === 404 || e.status === 403 ? "warn" : "ok";
+  const short = strip(e.url);
+  row.innerHTML =
+    '<span class="badge ' + cls + '">' + (e.status || "ERR") + "</span>" +
+    '<span class="req-m">' + esc(e.method) + "</span>" +
+    '<span class="req-u" title="' + esc(e.url) + '">' + esc(short) + "</span>" +
+    '<span class="req-meta">' + (e.bytes ? fmtBytes(e.bytes) + " · " : "") + (e.ms || 0) + "ms</span>";
+  const empty = reqLog.querySelector(".empty");
+  if (empty) empty.remove();
+  reqLog.prepend(row);
+  logRows.push(row);
+  if (logRows.length > 260) {
+    const old = logRows.shift();
+    if (old) old.remove();
+  }
+}
+Flash.onLog(logRow);
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
+function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : n >= 1024 ? Math.round(n / 1024) + "KB" : n + "B"; }
+$("reqClear").addEventListener("click", () => { Flash.log.length = 0; logRows.length = 0; reqLog.innerHTML = '<div class="empty">Cleared.</div>'; });
+
+/* tabs */
+  const tabs = [];
+let activeTab = null;
+
+function newTab(url) {
+  const host = document.createElement("div");
+  host.className = "phost";
+  $("pageArea").appendChild(host);
+  const t = { id: "TAB-" + Math.random().toString(36).slice(2, 8), host };
+  t.frame = Flash.attach(host, { tabId: t.id });
+  t.el = document.createElement("div");
+  t.el.className = "k";
+  t.el.innerHTML = '<i></i><span>New tab</span><span class="x" title="Close"><svg><use href="#x"/></svg></span>';
+  $("tabStrip").prepend(t.el);
+  t.el.addEventListener("click", (e) => {
+    if (e.target.closest(".x")) { closeTab(t); return; }
+    activateTab(t);
+  });
+  t.frame.on("urlchange", (d) => {
+    t.omni = d.url;
+    if (activeTab === t) $("addr").value = /^flash:/.test(d.url) && d.url === "flash://newtab" ? "" : d.url;
+  });
+  t.frame.on("urlchange", () => updNavButtons(t));
+  t.frame.on("titlechange", (d) => {
+    t.title = d.title || strip(d.url || "New tab");
+    const span = t.el.querySelector("span");
+    if (span) span.textContent = t.title;
+  });
+  t.frame.on("favicon", (d) => {
+    const ico = t.el.querySelector("i");
+    if (ico && d.favicon) {
+      ico.style.fontSize = "0";
+      ico.style.backgroundImage = 'url("' + d.favicon + '")';
+      ico.textContent = "";
+    }
+  });
+  t.frame.on("progress", (d) => { if (d.stage === "start" && activeTab === t) document.body.classList.add("loading"); });
+  t.frame.on("load", () => { if (activeTab === t) document.body.classList.remove("loading"); updNavButtons(t); });
+  tabs.push(t);
+  activateTab(t);
+  t.frame.goto(url || "flash://newtab");
+  return t;
+}
+
+function activateTab(t) {
+  activeTab = t;
+  tabs.forEach((x) => {
+    x.el.classList.toggle("on", x === t);
+    x.host.classList.toggle("on", x === t);
+  });
+  $("addr").value = t.omni && t.omni !== "flash://newtab" ? t.omni : "";
+  updNavButtons(t);
+}
+function updNavButtons(t) {
+  $("btnBack").toggleAttribute("disabled", !(t.frame && t.frame.canBack));
+  $("btnFwd").toggleAttribute("disabled", !(t.frame && t.frame.canForward));
+}
+function closeTab(t) {
+  const idx = tabs.indexOf(t);
+  if (idx === -1) return;
+  tabs.splice(idx, 1);
+  t.frame.destroy();
+  t.el.remove();
+  t.host.remove();
+  if (activeTab === t) {
+    const next = tabs[idx - 1] || tabs[0];
+    if (next) activateTab(next);
+    else newTab("flash://newtab");
+  }
+}
+
+/* popups from pages open as new tabs (flash house rule) */
+globalThis.__flashOpenNewTab = (url) => { if (url) newTab(url); };
+
+/* omnibox */
+function omniGo() {
+  const v = $("addr").value.trim();
+  if (!activeTab) return;
+  $("addr").blur();
+  if (!v) { activeTab.frame.goto("flash://newtab"); return; }
+  const resolved = Flash.resolveInput(v);
+  if (!resolved) return;
+  $("addr").value = v;
+  activeTab.frame.goto(resolved);
+}
+$("addr").addEventListener("keydown", (e) => { if (e.key === "Enter") omniGo(); });
+$("btnGo").addEventListener("click", omniGo);
+
+/* toolbar */
+$("btnBack").addEventListener("click", () => activeTab && activeTab.frame.back());
+$("btnFwd").addEventListener("click", () => activeTab && activeTab.frame.forward());
+$("btnReload").addEventListener("click", () => activeTab && activeTab.frame.reload());
+$("btnHome").addEventListener("click", () => activeTab && activeTab.frame.goto("flash://newtab"));
+$("tabAdd").addEventListener("click", () => newTab("flash://newtab"));
+
+/* popovers */
+function closePops() { $("menuPop").classList.remove("show"); $("histPop").classList.remove("show"); }
+$("btnMenu").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const showHist = !$("histPop").classList.contains("show");
+  closePops();
+  rerenderHistory();
+  if (showHist) $("histPop").classList.add("show");
+});
+$("btnDev").addEventListener("click", () => $("devPanel").style.display = document.body.classList.toggle("devhidden") ? "none" : "flex");
+$("mNewTab").addEventListener("click", (e) => { e.stopPropagation(); closePops(); newTab("flash://newtab"); });
+$("mHistory").addEventListener("click", (e) => { e.stopPropagation(); closePops(); if (activeTab) { activeTab.frame.goto("flash://history"); } });
+$("mAbout").addEventListener("click", (e) => { e.stopPropagation(); closePops(); if (activeTab) { activeTab.frame.goto("flash://about"); } });
+addEventListener("click", (e) => { if (!e.target.closest(".pop,.tbw .ib")) closePops(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
+
+function rerenderHistory() {
+  const list = $("histPopList");
+  list.innerHTML = "";
+  const items = Flash.visited.slice().reverse().slice(0, 20);
+  if (!items.length) { list.innerHTML = '<div class="hrow"><div style="color:var(--mut)">Nothing yet</div></div>'; return; }
+  for (const v of items) {
+    let host = v.url;
+    try { host = new URL(v.url).host || v.url; } catch (e) {}
+    const row = document.createElement("div");
+    row.className = "hrow";
+    row.innerHTML = '<span class="hico">' + esc(host[0] ? host[0].toUpperCase() : "?") + "</span><div>" + esc(host) + "</div><time>" + new Date(v.t).toLocaleTimeString() + "</time>";
+    row.addEventListener("click", () => { closePops(); if (activeTab) activeTab.frame.goto(v.url); });
+    list.appendChild(row);
+  }
+}
+$("histClear").addEventListener("click", () => { Flash.visited.length = 0; rerenderHistory(); toast("History cleared"); });
+
+/* boot */
+addEventListener("DOMContentLoaded", () => {
+  setStatus();
+  newTab("flash://newtab");
+  // Warm the engine opportunistically; wasm fetch happens in background so
+  // the very first navigation doesn't eat the boot cost.
+  Flash.init().catch(() => { /* status chip carries the failure */ });
+});
+})();
+</script>
+</body>
+</html>
