@@ -66,8 +66,8 @@ function bytesToBase64(u8) {
   return btoa(s);
 }
 function safeTimeout() {
-  const n = Number(Flash.config.requestTimeoutMs);
-  return isFinite(n) && n >= 1000 ? n : 40000;
+  const n = Number(Flash.config.attemptTimeoutMs);
+  return isFinite(n) && n >= 2000 ? n : 15000;
 }
 
 /* ─────────────────────────── Flash core ───────────────────────────── */
@@ -111,8 +111,9 @@ Flash.config = {
     "https://cdn.jsdelivr.net/npm/libcurl.js@0.7.1/libcurl_full.js",
     "https://unpkg.com/libcurl.js@0.7.1/libcurl_full.js",
   ],
-  requestTimeoutMs: 40000,
-  searchEngineUrl: "https://search.brave.com/search?q=%s",
+  attemptTimeoutMs: 9000,    // per fetch attempt; rotate relay + retry up to maxAttempts
+  maxAttempts: 3,
+  searchEngineUrl: "https://www.bing.com/search?q=%s",
   newtabUrl: "flash://newtab",
   maxLog: 300,
 };
@@ -188,6 +189,81 @@ function ensureRelay() {
   return relay;
 }
 
+/* Relay benchmarking: probe every configured relay (sequentially — the
+ * transport is one shared WebSocket) with a generate_204 ping, order
+ * relays by latency, and switch to the winner. Runs in the background
+ * right after boot. Yields instantly to real traffic: any request marks
+ * _benchAbort and the benchmark stops switching the socket (in-flight
+ * streams would be orphaned by a mid-flight switch) and skips reordering. */
+Flash.benchRelays = function () {
+  if (!Flash._lc || !Flash._session) return Promise.resolve(null);
+  if (Flash._bench) return Flash._bench;
+  Flash._benchAbort = false;
+  Flash._bench = (async () => {
+    const probeUrl = "https://www.gstatic.com/generate_204";
+    const list = Flash.relays.slice();
+    const results = [];
+    for (let i = 0; i < list.length && !Flash._benchAbort; i++) {
+      while (Flash._inflight > 0 && !Flash._benchAbort) await new Promise((r) => setTimeout(r, 200));
+      if (Flash._benchAbort) break;
+      const relay = list[i];
+      const host = (() => { try { return new URL(relay).host; } catch (e) { return relay; } })();
+      const t0 = performance.now();
+      try {
+        if (relay !== Flash.relay) {
+          Flash._lc.set_websocket(relay.endsWith("/") ? relay : relay + "/");
+          Flash.relay = relay;          // keep label in sync with the socket
+        }
+        const resp = await Promise.race([
+          Flash._session.fetch(probeUrl, { redirect: "follow" }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("bench timeout")), 6000)),
+        ]);
+        const ms = Math.round(performance.now() - t0);
+        results.push({ relay, ms });
+        logEntry({ id: uid("REQ"), kind: "bench", url: host, method: "PING", status: (resp && resp.status) || 204, bytes: 0, ms });
+      } catch (e) {
+        const ms = Math.round(performance.now() - t0);
+        results.push({ relay, ms: Infinity });
+        logEntry({ id: uid("REQ"), kind: "bench", url: host, method: "PING", status: 0, bytes: 0, ms, error: "unreachable" });
+      }
+    }
+    if (Flash._benchAbort || !results.length) {
+      // Real traffic won: leave relays/rotation exactly as they are — probing
+      // may have landed the socket on a non-current relay, so resync index.
+      const i = Flash.relays.indexOf(Flash.relay);
+      if (i > 0) Flash._relayIdx = i;
+      Flash._bench = null;
+      return results;
+    }
+    results.sort((a, b) => a.ms - b.ms);
+    // Require >= 2 successful probes before trusting a reorder.
+    const settled = results.filter((r) => isFinite(r.ms));
+    if (settled.length >= 2) {
+      Flash.relays = results.map((r) => r.relay);
+      Flash._relayIdx = 0;
+      const best = results[0];
+      if (best.relay !== Flash.relay) {
+        // Upgrade only when idle; never orphan in-flight traffic.
+        let waited = 0;
+        while (Flash._inflight > 0 && waited < 3000) { await new Promise((r) => setTimeout(r, 200)); waited += 200; }
+        if (Flash._inflight === 0 && isFinite(best.ms)) {
+          try { Flash._lc.set_websocket(best.relay.endsWith("/") ? best.relay : best.relay + "/"); Flash.relay = best.relay; notifyStatus(); } catch (e) {}
+        } else {
+          const i = Flash.relays.indexOf(Flash.relay);
+          if (i > 0) Flash._relayIdx = i;
+          notifyStatus();
+        }
+      } else {
+        notifyStatus();
+      }
+    }
+    Flash._bench = null;
+    Flash._benchAbort = false;
+    return results;
+  })();
+  return Flash._bench;
+};
+
 Flash.init = function () {
   if (Flash.readyFlag) return Promise.resolve();
   if (!Flash.initPromise) {
@@ -197,12 +273,14 @@ Flash.init = function () {
       Flash._lc = await bootLibcurl();
       if (!Flash.relays.length) Flash.relays = Flash.config.relays.slice();
       Flash._relayIdx = (Math.random() * Math.max(1, Flash.relays.length)) | 0;
+      Flash._inflight = 0;
       ensureRelay();
       Flash._session = new Flash._lc.HTTPSession({ enable_cookies: true });
       try { Flash._session.set_connections(64, 50, 6); } catch (e) {}
       Flash.status = "ready";
       Flash.readyFlag = true;
       notifyStatus();
+      Flash.benchRelays().catch(() => {}); // background: pick the fastest relay
     })().catch((e) => {
       Flash.initPromise = null;   // transient boot failure is retryable
       Flash.status = "error";
@@ -253,6 +331,9 @@ function logEntry(e) {
  */
 Flash.request = function (url, opts) {
   opts = opts || {};
+  // Any real traffic tells the background relay benchmark to yield
+  // immediately (see benchRelays — it must not switch the shared WebSocket).
+  if (Flash._bench) Flash._benchAbort = true;
   const method = String(opts.method || "GET").toUpperCase();
   const started = performance.now();
   const entry = { id: uid("REQ"), kind: opts.kind || "fetch", url, method, status: 0, bytes: 0, ms: 0 };
@@ -292,23 +373,40 @@ Flash.request = function (url, opts) {
       return init;
     };
 
-    const reqTimeout = safeTimeout();
+    // Per-attempt deadline: if nothing answers within attemptTimeoutMs the
+    // stream is treated as orphaned (flaky WISP handshake/relay). Rotate to
+    // the next relay and retry — up to maxAttempts total.
+    const attemptTimeout = safeTimeout();
+    const maxAttempts = Number.isFinite(Flash.config.maxAttempts) && Flash.config.maxAttempts >= 1 ? Flash.config.maxAttempts : 3;
     const withDeadline = (p) => Promise.race([
       p,
       new Promise((_, rej) => setTimeout(() => {
-        const err = new Error("request timed out after " + Math.round(reqTimeout / 1000) + "s");
+        const err = new Error("no response within " + Math.round(attemptTimeout / 1000) + "s");
         err.transport = true;
         rej(err);
-      }, reqTimeout)),
+      }, attemptTimeout)),
     ]);
 
     let resp;
+    Flash._inflight = (Flash._inflight || 0) + 1;
     try {
-      resp = await withDeadline(Flash._session.fetch(url, buildInit(headers)));
-    } catch (e1) {
-      pokeRelay(true);          // rotate relay after transport failure
-      resp = await withDeadline(Flash._session.fetch(url, buildInit(headers)));
-      pokeRelay(false);
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          resp = await withDeadline(Flash._session.fetch(url, buildInit(headers)));
+          break;
+        } catch (attemptErr) {
+          if (attempt === maxAttempts) throw attemptErr;
+          try {
+            Flash._relayIdx = (Flash._relayIdx + 1) % Math.max(1, (Flash.relays || []).length);
+            ensureRelay();
+            notifyStatus();
+          } catch (e) {}
+          logEntry({ id: uid("REQ"), kind: opts.kind || "fetch", url, method, status: 0, bytes: 0, ms: 0, error: "no response in " + Math.round(attemptTimeout / 1000) + "s (attempt " + attempt + "), rotating relay" });
+        }
+      }
+      pokeRelay(false);           // success forgives strike credits
+    } finally {
+      Flash._inflight = Math.max(0, (Flash._inflight || 1) - 1);
     }
 
     const status = Math.max(0, Number(resp && resp.status) || 0);
@@ -574,6 +672,9 @@ function buildRuntime(ctx) {
     '"use strict";',
     'if(window.__flashInjected)return;window.__flashInjected=true;',
     "var BASE=" + base + ",TAB=" + tab + ";",
+    /* sandboxed without allow-same-origin: document.cookie throws a
+     * SecurityError; shadow it with a harmless no-op instead */
+    "try{Object.defineProperty(document,'cookie',{get:function(){return ''},set:function(){},configurable:true})}catch(e){}",
     "var DTOK=Math.random().toString(36).slice(2,10);var ec=0;",
     "function post(type,data){try{parent.postMessage({__flash:1,tab:TAB,type:type,data:data||{}},\"*\")}catch(e){}}",
     "function abs(u){try{return new URL(String(u),BASE).href}catch(e){return String(u)}}",
@@ -1140,13 +1241,35 @@ class Frame {
     this.iframe.className = "flash-frame";
     this.iframe.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-downloads");
     this.iframe.setAttribute("title", "Flash page");
+    this.iframe.addEventListener("load", () => this._onLoad());
     this.el.appendChild(this.iframe);
+  }
+
+  /* Real srcdoc assignment — also arms escape detection for its load. */
+  _set(html) {
+    this._lastHtml = html;
+    this._awaiting = true;
+    this.iframe.srcdoc = html;
+  }
+
+  /* Pages can navigate the frame itself (location.href & friends), which
+   * escapes the tunnel and typically dies on X-Frame-Options. A load we
+   * did not initiate means exactly that: put the proxied doc back. */
+  _onLoad() {
+    if (this.dead) return;
+    if (this._awaiting) { this._awaiting = false; return; }
+    const now = Date.now();
+    this._escapes = now - (this._lastEscape || 0) < 1500 ? (this._escapes || 0) + 1 : 1;
+    this._lastEscape = now;
+    if (this._escapes > 3 || !this._lastHtml) return;
+    this._set(this._lastHtml);
+    this.emit("escape", { url: this.url });
   }
 
   /* Assign an html doc, respecting host visibility. */
   _assign(html) {
     if (!this.iframe || !this._visible()) { this._pend = html; this._watchVisible(); return; }
-    this.iframe.srcdoc = html;
+    this._set(html);
   }
 
   _flush() {
@@ -1156,11 +1279,11 @@ class Frame {
     if (!this.iframe) this._createIframe();
     const html = this._pend;
     this._pend = null;
-    this.iframe.srcdoc = html;
+    this._set(html);
   }
 
   _syncFirst() {
-    if (this._visible()) { this._createIframe(); this.iframe.srcdoc = startingDoc(); }
+    if (this._visible()) { this._createIframe(); this._set(startingDoc()); }
     else { this._pend = startingDoc(); this._watchVisible(); }
   }
 

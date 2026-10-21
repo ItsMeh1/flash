@@ -63,8 +63,14 @@ const res = await Flash.request(url, {
 });                                       // → {status, headers, body(Uint8Array), ok}
 Flash.onLog(fn);                          // per-request diagnostics feed
 Flash.setStatusWatcher(fn);               // none | booting | ready | error
+Flash.benchRelays();                      // re-run the relay benchmark manually
 Flash.resolveInput("example.com");        // address-bar resolution
 ```
+
+At boot (right after the engine dials) every relay in the pool is pinged
+with a `generate_204` probe and the pool is re-ordered by latency — the
+fastest relay wins, dead ones sink to the bottom. Bench rows show up in
+the Requests panel as `PING`. Traffic never blocks on the benchmark.
 
 `flash://` internal URLs work inside any frame: `flash://newtab`,
 `flash://history`, `flash://about`, and `flash://search?q=…` (a form →
@@ -75,8 +81,9 @@ search handoff, the same way a URL bar treats a bare query).
 ```js
 window.FLASH_CONFIG = {
   relays: ["wss://your-own-wisp-relay/"],   // optional; defaults to public pool
-  requestTimeoutMs: 40000,
-  searchEngineUrl: "https://search.brave.com/search?q=%s",
+  attemptTimeoutMs: 9000,                   // per fetch attempt; the relay rotates and it retries up to maxAttempts times
+  maxAttempts: 3,
+  searchEngineUrl: "https://www.bing.com/search?q=%s",
 };
 ```
 
@@ -91,6 +98,8 @@ Run a relay yourself (only if *you* want one — you don't need to):
 - Media is buffered (not streamed) across the bridge before the player
   takes over.
 - `location.href =` assignments can't be intercepted by any proxy engine
-  without a service worker; pages doing that fall through to a recapture.
+  without a service worker; pages doing that fall through to a recapture
+  (the engine detects the unclaimed frame load and puts the proxied page
+  back — a notice fires on the `escape` event).
 - The project deliberately keeps **zero** runtime server dependencies: CDN
   only as a fallback to the vendored libcurl asset.
