@@ -737,7 +737,7 @@ function buildRuntime(ctx) {
     ' location.reload=function(){post("reload",{})};',
     "}catch(e){}",
     'try{var _push=history.pushState,_rpl=history.replaceState;',
-    ' var junkPath=function(V){return !V||/\\/srcdoc$/.test(V)||/^(about:|flash:)/.test(V)};',
+    ' var junkPath=function(V){return !V||/\\/srcdoc$/.test(V)||/^(about:|flash:)/.test(V)||/cf_chl|challenge-platform/i.test(V)};',
     ' history.pushState=function(s,t,u){var V;try{V=u!=null?abs(u):""}catch(x){V=""}if(u!=null&&!junkPath(V))try{post("vp",{url:V})}catch(e){}try{return _push.apply(this,arguments)}catch(x){return}};',
     ' history.replaceState=function(s,t,u){var V;try{V=u!=null?abs(u):""}catch(x){V=""}if(u!=null&&!junkPath(V))try{post("vr",{url:V})}catch(e){}try{return _rpl.apply(this,arguments)}catch(x){return}};',
     "}catch(e){}",
@@ -1541,7 +1541,9 @@ class Frame {
 
         const ctype = resp.headers["content-type"];
         const finalUrl = resp.url || target;
-        if (finalUrl !== target) {
+        if (finalUrl !== target && !/cf_chl|challenge-platform/i.test(finalUrl)) {
+          // redirect landed; ignore challenge-token URLs (one-shot, would
+          // poison retries — see junkPath in the runtime)
           this.urls[this.i] = finalUrl;
           this.emit("urlchange", { url: finalUrl });
         }
