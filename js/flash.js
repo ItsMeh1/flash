@@ -680,6 +680,9 @@ function buildRuntime(ctx) {
     /* the srcdoc base is about:srcdoc — useless for new URL(rel, base) in page
      * code; expose the real target as document.baseURI instead */
     "try{Object.defineProperty(document,'baseURI',{configurable:true,get:function(){return BASE}})}catch(e){}",
+    /* ...and for code that builds URLs from location.href (an invalid base),
+     * let the URL constructor fall back to the real target URL */
+    "try{(function(){var U=window.URL;function U2(u,b){try{return b===undefined?new U(u,BASE):new U(u,b)}catch(x){return new U(u,BASE)}}U2.createObjectURL=U.createObjectURL.bind(U);U2.revokeObjectURL=U.revokeObjectURL.bind(U);try{U2.canParse=U.canParse;}catch(x){}U2.prototype=U.prototype;window.URL=U2;})()}catch(e){}",
     "function abs(u){try{return new URL(String(u),BASE).href}catch(e){return String(u)}}",
     "function isHttp(u){return /^https?:/.test(String(u))}",
     "function nav(u){var a=abs(u);if(isHttp(a)){post(\"navigate\",{url:a});return true}return false}",
@@ -729,8 +732,9 @@ function buildRuntime(ctx) {
     ' location.reload=function(){post("reload",{})};',
     "}catch(e){}",
     'try{var _push=history.pushState,_rpl=history.replaceState;',
-    ' history.pushState=function(s,t,u){try{if(u!=null)post("vp",{url:abs(u)})}catch(e){}return _push.apply(this,arguments)};',
-    ' history.replaceState=function(s,t,u){try{if(u!=null)post("vr",{url:abs(u)})}catch(e){}return _rpl.apply(this,arguments)};',
+    ' var junkPath=function(V){return !V||/\\/srcdoc$/.test(V)||/^(about:|flash:)/.test(V)};',
+    ' history.pushState=function(s,t,u){var V;try{V=u!=null?abs(u):""}catch(x){V=""}if(u!=null&&!junkPath(V))try{post("vp",{url:V})}catch(e){}try{return _push.apply(this,arguments)}catch(x){return}};',
+    ' history.replaceState=function(s,t,u){var V;try{V=u!=null?abs(u):""}catch(x){V=""}if(u!=null&&!junkPath(V))try{post("vr",{url:V})}catch(e){}try{return _rpl.apply(this,arguments)}catch(x){return}};',
     "}catch(e){}",
     'window.addEventListener("popstate",function(){post("pop",{})});',
     'try{window.open=function(u){post("open",{url:u?abs(u):""});return null}}catch(e){}',
@@ -1116,6 +1120,20 @@ function isChallengePage(text) {
   return /<title>\s*.{0,10}?(just a moment|attention required|please wait|checking your browser)|cf[-_]chl|challenge-platform|turnstile|__cf|cf-browser-verification|verify (?:that )?you.{0,4}(?:human|real)|px-captcha|enable javascript and cookies|browser verification/i.test(head);
 }
 
+/* Overlay shown while challenge rounds refetch in the background — the
+ * checker page underneath is usually a black void, so say what's going on. */
+function cfWaitBadge(html, url, round) {
+  let host = url;
+  try { host = new URL(url).host || url; } catch (e) {}
+  const badge = '<div id="flash-cfwait" style="position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:2147483647;background:rgba(13,15,18,.93);color:#d7dbe2;font:13.5px/1.4 system-ui,sans-serif;padding:10px 18px;border:1px solid rgba(255,255,255,.14);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.45);display:flex;gap:10px;align-items:center;white-space:nowrap">'
+    + '<span style="width:14px;height:14px;flex:none;border:2px solid #5ec8f2;border-top-color:transparent;border-radius:50%;display:inline-block;animation:flash-cf-rot 1s linear infinite"></span>'
+    + "Verifying with <b style=\u0022color:#e8eaee\u0022>" + esc(host) + "</b>&nbsp;— attempt " + round + " of 3…"
+    + '<style>@keyframes flash-cf-rot{to{transform:rotate(360deg)}}</style>'
+    + "</div>";
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, badge + "</body>");
+  return html + badge;
+}
+
 function shellChallenge(url, frame) {
   let host = url;
   let panelUrl = url;
@@ -1138,11 +1156,13 @@ function shellChallenge(url, frame) {
     + '<p><small>relay <code>' + esc(Flash.relay || "auto") + "</code></small></p>"
     + '<button id="fbypass">Open in your real browser ↗</button>'
     + '<button id="frel" class="ghost">Try through the tunnel again</button>'
+    + '<button id="frrot" class="ghost">Try a different route</button>'
     + "<p><small>Opening it that way leaves the playground — the page loads directly with normal browser rules, cookies, and history.</small></p>"
     + "<script>(function(){\"use strict\";"
     + "var TAB=" + JSON.stringify(frame ? frame.id : 0) + ",U=" + JSON.stringify(panelUrl) + ";"
     + 'try{document.getElementById("fbypass").addEventListener("click",function(){try{parent.postMessage({__flash:1,tab:TAB,type:"openExternal",data:{url:U}},\'*\')}catch(e){}});}catch(e){}'
     + 'try{document.getElementById("frel").addEventListener("click",function(){try{parent.postMessage({__flash:1,tab:TAB,type:"reload",data:{}},\'*\')}catch(e){}});}catch(e){}'
+    + 'try{document.getElementById("frrot").addEventListener("click",function(){try{parent.postMessage({__flash:1,tab:TAB,type:"reloadRotate",data:{}},\'*\')}catch(e){}});}catch(e){}'
     + "})();</" + "script>"
     + "</main></body></html>";
 }
@@ -1541,6 +1561,7 @@ class Frame {
               this.emit("titlechange", { url: this.url, title: this._title });
             } else {
               html = rewritePage(text, finalUrl, this.id);
+              html = cfWaitBadge(html, finalUrl, this._cfRounds);
               this._watchChallenge(this._cfRounds);
             }
           } else {
@@ -1679,6 +1700,12 @@ class Frame {
 
       case "pop":
       case "reload":
+        this.reload();
+        break;
+
+      case "reloadRotate":
+        // Human-check retry on a different relay: CF scores per egress IP
+        try { if (!Flash._bench) { Flash._relayIdx = (Flash._relayIdx + 1) % Flash.relays.length; ensureRelay(); notifyStatus(); } } catch (e) {}
         this.reload();
         break;
 
