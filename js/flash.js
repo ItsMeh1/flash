@@ -65,11 +65,6 @@ function bytesToBase64(u8) {
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   return btoa(s);
 }
-function safeTimeout() {
-  const n = Number(Flash.config.attemptTimeoutMs);
-  return isFinite(n) && n >= 2000 ? n : 15000;
-}
-
 /* ─────────────────────────── Flash core ───────────────────────────── */
 
 const Flash = {
@@ -111,7 +106,7 @@ Flash.config = {
     "https://cdn.jsdelivr.net/npm/libcurl.js@0.7.1/libcurl_full.js",
     "https://unpkg.com/libcurl.js@0.7.1/libcurl_full.js",
   ],
-  attemptTimeoutMs: 9000,    // per fetch attempt; rotate relay + retry up to maxAttempts
+  attemptTimeoutMs: 9000,    // per fetch attempt (attempt 2 hops relays at ~45% of this; last attempt = full)
   maxAttempts: 3,
   searchEngineUrl: "https://www.bing.com/search?q=%s",
   newtabUrl: "flash://newtab",
@@ -373,18 +368,28 @@ Flash.request = function (url, opts) {
       return init;
     };
 
-    // Per-attempt deadline: if nothing answers within attemptTimeoutMs the
+    // Per-attempt deadline: if nothing answers within the attempt's timeout the
     // stream is treated as orphaned (flaky WISP handshake/relay). Rotate to
-    // the next relay and retry — up to maxAttempts total.
-    const attemptTimeout = safeTimeout();
+    // the next relay and retry — up to maxAttempts total. Later attempts get
+    // shorter budgets: a relay that already proved broken doesn't deserve
+    // another 9s of patient waiting (attempt 2 hops fast, the last try is
+    // generous since it may be hitting a slow-but-alive relay).
+    const perAttemptTimeout = (attempt) => {
+      if (Array.isArray(Flash.config.attemptTimeouts)) {
+        const list = Flash.config.attemptTimeouts.map(Number).filter((n) => n > 0);
+        if (list.length) return list[Math.min(attempt - 1, list.length - 1)] * 1000;
+      }
+      const base = Number(Flash.config.attemptTimeoutMs) || 9000;
+      return attempt === 2 ? Math.max(3000, Math.round(base * 0.45)) : base;
+    };
     const maxAttempts = Number.isFinite(Flash.config.maxAttempts) && Flash.config.maxAttempts >= 1 ? Flash.config.maxAttempts : 3;
-    const withDeadline = (p) => Promise.race([
+    const withDeadline = (p, attempt) => Promise.race([
       p,
       new Promise((_, rej) => setTimeout(() => {
-        const err = new Error("no response within " + Math.round(attemptTimeout / 1000) + "s");
+        const err = new Error("no response within " + Math.round(perAttemptTimeout(attempt) / 1000) + "s");
         err.transport = true;
         rej(err);
-      }, attemptTimeout)),
+      }, perAttemptTimeout(attempt))),
     ]);
 
     let resp;
@@ -392,7 +397,7 @@ Flash.request = function (url, opts) {
     try {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          resp = await withDeadline(Flash._session.fetch(url, buildInit(headers)));
+          resp = await withDeadline(Flash._session.fetch(url, buildInit(headers)), attempt);
           break;
         } catch (attemptErr) {
           if (attempt === maxAttempts) throw attemptErr;
@@ -401,7 +406,7 @@ Flash.request = function (url, opts) {
             ensureRelay();
             notifyStatus();
           } catch (e) {}
-          logEntry({ id: uid("REQ"), kind: opts.kind || "fetch", url, method, status: 0, bytes: 0, ms: 0, error: "no response in " + Math.round(attemptTimeout / 1000) + "s (attempt " + attempt + "), rotating relay" });
+          logEntry({ id: uid("REQ"), kind: opts.kind || "fetch", url, method, status: 0, bytes: 0, ms: 0, error: "no response in " + Math.round(perAttemptTimeout(attempt) / 1000) + "s (attempt " + attempt + "), rotating relay" });
         }
       }
       pokeRelay(false);           // success forgives strike credits
