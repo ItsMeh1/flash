@@ -677,6 +677,9 @@ function buildRuntime(ctx) {
     "try{Object.defineProperty(document,'cookie',{get:function(){return ''},set:function(){},configurable:true})}catch(e){}",
     "var DTOK=Math.random().toString(36).slice(2,10);var ec=0;",
     "function post(type,data){try{parent.postMessage({__flash:1,tab:TAB,type:type,data:data||{}},\"*\")}catch(e){}}",
+    /* the srcdoc base is about:srcdoc — useless for new URL(rel, base) in page
+     * code; expose the real target as document.baseURI instead */
+    "try{Object.defineProperty(document,'baseURI',{configurable:true,get:function(){return BASE}})}catch(e){}",
     "function abs(u){try{return new URL(String(u),BASE).href}catch(e){return String(u)}}",
     "function isHttp(u){return /^https?:/.test(String(u))}",
     "function nav(u){var a=abs(u);if(isHttp(a)){post(\"navigate\",{url:a});return true}return false}",
@@ -740,6 +743,41 @@ function buildRuntime(ctx) {
     '  if(r.indexOf("icon")>-1){fav=ll[i].getAttribute("href")||"";break;}}',
     ' var sig=t+"|"+fav;if(sig!==metaSent){metaSent=sig;post("meta",{title:t,fav:fav});ARRL();}}catch(e){}}',
     "var ARRL=sweepSoon;try{new MutationObserver(meta).observe(document.head,{subtree:true,childList:true,attributes:true})}catch(e){}",
+
+    /* ── devtools bridge: console passthrough, error capture, live eval ── */
+    "try{(function(){",
+    " function fmt(v,d){",
+    '  try{if(v===undefined)return "undefined";if(v===null)return "null";var t=typeof v;',
+    '  if(t==="string")return d>0?\'"\'+(v.length>420?v.slice(0,420)+"\\u2026":v)+\'"\':v;',
+    '  if(t==="function")return "\\u0192 "+(v.name||"anonymous")+"()";',
+    '  if(t==="number"||t==="boolean"||t==="bigint"||t==="symbol")return String(v);',
+    '  if(v instanceof Error)return (v.name||(v.constructor&&v.constructor.name)||"Error")+": "+v.message;',
+    '  if(v&&v.nodeType===1){var tn=String(v.tagName).toLowerCase()+(v.id?"#"+v.id:"")+(v.className&&typeof v.className==="string"?"."+String(v.className).replace(/\\s+/g,".").slice(0,40):"");return tn+" ("+(v.children?v.children.length:0)+" children)";}',
+    '  if(v===location)return "Location \\u2192 "+v.href;',
+    '  if(v===document)return "Document: "+(document.title||"untitled");',
+    '  if(d>2)return Array.isArray(v)?"[\\u2026]":"{\\u2026}";',
+    '  if(Array.isArray(v)){var as=[];var am=Math.min(v.length,8);for(var ai=0;ai<am;ai++)as.push(fmt(v[ai],(d||0)+1));if(v.length>am)as.push("\\u2026 +"+(v.length-am));return "["+as.join(", ")+"]";}',
+    '  var ks=Object.keys(v);var os=[];var on=Math.min(ks.length,6);for(var oi=0;oi<on;oi++)os.push(ks[oi]+": "+fmt(v[ks[oi]],(d||0)+1));if(ks.length>on)os.push("\\u2026");var cn=(v.constructor&&v.constructor.name&&v.constructor.name!=="Object")?v.constructor.name+" ":"";return "{"+cn+os.join(", ")+"}";',
+    '  }catch(x){return "[unserializable]"}',
+    " }",
+    " var CN=[\"log\",\"info\",\"warn\",\"error\",\"debug\"];",
+    " for(var ci=0;ci<CN.length;ci++){(function(nv){var orig=console[nv]||console.log;",
+    "  console[nv]=function(){var parts=[];for(var ax=0;ax<arguments.length;ax++)parts.push(fmt(arguments[ax],0));",
+    '  try{orig.apply(console,arguments)}catch(x){}post("console",{level:nv,text:parts.join(" ")});};',
+    " })(CN[ci]);}",
+    'console.clear=function(){post("console",{level:"__clear",text:""});};',
+    'window.onerror=function(m,s,l,col,er){post("console",{level:"error",text:(er?fmt(er,0):(String(m)+" ("+String(s||"")+":"+l+":"+col+")"))});return false;};',
+    'window.addEventListener("unhandledrejection",function(e){var rv=e&&e.reason;post("console",{level:"error",text:"Uncaught (in promise) "+(rv instanceof Error?fmt(rv,0):String(typeof rv==="object"&&rv?fmt(rv,0):(rv||"")))});});',
+    'window.addEventListener("message",function(e){var d=e.data;if(!d||d.__flashCtl!==1||d.tab!==TAB)return;var q=d.reply||{};if(q.kind!=="eval")return;',
+    " var run=function(){var v;",
+    ' try{try{v=(0,eval)("("+q.script+")")}catch(se){if(se instanceof SyntaxError)v=(0,eval)(q.script);else throw se;}}',
+    ' catch(er){er=(er&&er.value)||er;post("evalresult",{rid:q.id,ok:false,text:fmt(er,1),isError:true});return;}',
+    ' if(v&&typeof v.then==="function"){v.then(function(x){post("evalresult",{rid:q.id,ok:true,text:fmt(x,1)})},function(x){post("evalresult",{rid:q.id,ok:false,text:fmt(x,1),isError:true})});return;}',
+    ' post("evalresult",{rid:q.id,ok:true,text:fmt(v,1)});',
+    " };",
+    " run();",
+    "});",
+    "})()}catch(x){}",
 
     /* enrichment sweep: stashed URLs are bridged over postMessage */
     "var sweepT=0;",
@@ -1140,7 +1178,7 @@ function shellError(url, err, frame) {
 /* flash:// internal pages (no network). Rendered through the same runtime
  * so anchors/forms/routing behave identically to real pages. */
 function newtabDoc() {
-  return '<html><head><meta charset="utf-8"><title>FlashNext</title><link rel="icon" href="data:,"></head>'
+  return '<html><head><meta charset="utf-8"><title>New tab</title><link rel="icon" href="data:,"></head>'
     + '<body style="margin:0;min-height:100vh;display:grid;place-items:center;align-content:center;gap:26px;background:#0d0f12;font:14px/1.5 \'Space Grotesk\',system-ui,sans-serif;color:#cdd2db;text-align:center">'
     + "<div><div style=\"font-size:52px;letter-spacing:-3px;font-weight:700;color:#5ec8f2\">Flash</div>"
     + '<div style="color:#8b919c;font-size:13.5px">fully client-side · libcurl over WISP · zero servers</div></div>'
@@ -1358,6 +1396,24 @@ class Frame {
   get url() { return this.i >= 0 && this.i < this.urls.length ? this.urls[this.i] : ""; }
   get title() { return this._title || ""; }
   get favicon() { return this._fav || ""; }
+  get consoleLog() { return this._consoleLog || []; }
+  clearConsole() { if (this._consoleLog) this._consoleLog.length = 0; }
+
+  /* DevTools eval: runs inside the guest page's sandbox context (the same
+   * scope its scripts see). Resolves {ok, text, isError}. */
+  eval(script) {
+    return new Promise((resolve) => {
+      if (this.dead || !this.iframe || !this.iframe.contentWindow) { resolve({ ok: false, isError: true, text: "frame is not live" }); return; }
+      this._evals = this._evals || new Map();
+      const rid = uid("EV");
+      const to = setTimeout(() => {
+        if (this._evals) this._evals.delete(rid);
+        resolve({ ok: false, isError: true, timeout: true, text: "console timeout — the page did not reply (shell page without runtime?)" });
+      }, 5000);
+      this._evals.set(rid, (r) => { clearTimeout(to); resolve(r || { ok: false, isError: true, text: "no result" }); });
+      this._postCtl({ kind: "eval", id: rid, script: String(script == null ? "undefined" : script) });
+    });
+  }
   get canBack() { return this.i > 0; }
   get canForward() { return this.i >= 0 && this.i < this.urls.length - 1; }
   get history() { return this.urls.slice(); }
@@ -1368,6 +1424,8 @@ class Frame {
     if (this.dead) return Promise.resolve(false);
     const resolved = Flash.resolveInput(input);
     if (!resolved) return Promise.resolve(false);
+    if (this._cfWatch) { clearTimeout(this._cfWatch); this._cfWatch = null; }
+    this._cfRounds = 0;
     const navigationEvent = !/^(flash:|about:)/i.test(resolved);
     if (opts.replace && this.i >= 0) this.urls[this.i] = resolved;
     else {
@@ -1379,6 +1437,24 @@ class Frame {
     if (navigationEvent) this.emit("navigate", { url: resolved });
     return this._render(navigationEvent ? opts : {});
   }
+  /* Challenge self-resolution watcher: after loading the checker page,
+   * give the widget/auto-solve up to 9s; if the title is still "Just a
+   * moment…" refetch (rounds are capped back in _render). */
+  _watchChallenge(round) {
+    if (this._cfWatch) clearTimeout(this._cfWatch);
+    const roundGate = this._gate;
+    this._cfWatch = setTimeout(() => {
+      this._cfWatch = null;
+      if (this.dead || this._gate !== roundGate || round !== this._cfRounds) return;
+      if (/just a moment|attention required|please wait|checking your browser/i.test(this._title || "")) {
+        const u = this.url;
+        if (u && /^https?:/i.test(u)) this._render({});
+      } else {
+        this._cfRounds = 0;
+      }
+    }, 9000);
+  }
+
   back() {
     if (!this.canBack) return Promise.resolve(false);
     this.i--;
@@ -1403,6 +1479,7 @@ class Frame {
   }
   destroy() {
     this.dead = true;
+    if (this._cfWatch) { clearTimeout(this._cfWatch); this._cfWatch = null; }
     this._killWatch();
     removeEventListener("message", this.route);
     Flash.frames.delete(this.id);
@@ -1448,12 +1525,26 @@ class Frame {
         if (kind === "html") {
           const text = decodeBody(resp.body, ctype);
           if (isChallengePage(text)) {
-            html = shellChallenge(finalUrl, this.id);
-            let chHost = finalUrl;
-            try { chHost = new URL(finalUrl).host || finalUrl; } catch (e) {}
-            this._title = "Human check — " + chHost;
-            this.emit("titlechange", { url: this.url, title: this._title });
+            /* Challenge passthrough: rewrite like any page so the checker's
+             * own scripts run through our bridge. The turnstile widget is a
+             * real browser widget, submit/reload self-navigations flow back
+             * as navigates, and libcurl keeps cf_clearance in its cookie jar
+             * while the relay keeps a single egress IP. After 3 rounds of
+             * "still a checker", hand over to the friendly panel. */
+            this._cfRounds = (this._cfRounds || 0) + 1;
+            if (this._cfRounds > 3) {
+              html = shellChallenge(finalUrl, this.id);
+              this._cfRounds = 0;
+              let chHost = finalUrl;
+              try { chHost = new URL(finalUrl).host || finalUrl; } catch (e) {}
+              this._title = "Human check — " + chHost;
+              this.emit("titlechange", { url: this.url, title: this._title });
+            } else {
+              html = rewritePage(text, finalUrl, this.id);
+              this._watchChallenge(this._cfRounds);
+            }
           } else {
+            this._cfRounds = 0;
             html = rewritePage(text, finalUrl, this.id);
           }
         } else if (kind === "text") {
@@ -1528,6 +1619,31 @@ class Frame {
         const extUrl = String(data.url);
         if (/^https?:/i.test(extUrl)) this.emit("openExternal", { url: extUrl });
         break;
+
+      case "console": {
+        const lv = String(data.level || "log");
+        const cl = this._consoleLog || (this._consoleLog = []);
+        if (lv === "__clear") { cl.length = 0; this.emit("console", { level: "__clear" }); break; }
+        const tx = String(data.text || "");
+        cl.push({ level: lv, text: tx, t: Date.now() });
+        if (cl.length > 400) cl.splice(0, cl.length - 400);
+        this.emit("console", { level: lv, text: tx });
+        break;
+      }
+
+      case "evalresult": {
+        const ep = this._evals && this._evals.get(String(data.rid));
+        if (ep) {
+          this._evals.delete(String(data.rid));
+          const rl = { level: data.isError ? "error" : "result", text: String(data.text || ""), t: Date.now() };
+          const bl = this._consoleLog || (this._consoleLog = []);
+          bl.push(rl);
+          if (bl.length > 400) bl.splice(0, bl.length - 400);
+          this.emit("console", { level: rl.level, text: rl.text });
+          ep({ ok: !!data.ok, text: String(data.text || ""), isError: !!data.isError });
+        }
+        break;
+      }
 
       case "meta": {
         this._title = String(data.title || "").slice(0, 160);

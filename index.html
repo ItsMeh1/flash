@@ -92,6 +92,29 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
 .dh>svg{color:var(--acc);width:17px;flex:none;cursor:pointer}
 .bx{flex:1;min-height:0;overflow:auto;padding:10px 12px;font:11.5px/1.7 "JetBrains Mono",monospace;color:var(--mut)}
 .bx .empty{color:var(--mut);padding:12px 4px}
+.cpane{display:flex;flex-direction:column;min-height:0;flex:1}
+.cpane.reqc{flex:0 0 40%}
+.cpane.conc{border-top:1px solid var(--ln)}
+.dh.sub{padding:8px 12px;gap:8px}
+.dh.sub b{font-size:12.5px}
+.dh.sub .f{height:26px;padding:0 8px;font-size:11px;justify-content:flex-start}
+.devlog{flex:1;min-height:0;overflow:auto;padding:10px 12px;font:11.5px/1.75 "JetBrains Mono",monospace;color:#cdd2db}
+.devlog .dv{white-space:pre-wrap;word-break:break-word;margin:0 0 1px}
+.devlog .dv.input{color:var(--acc);font-weight:600}
+.devlog .dv.echo{color:var(--mut);font-style:italic}
+.devlog .dv.result{color:#e8eaee}
+.devlog .dv.log{color:#cdd2db}
+.devlog .dv.debug{color:#9aa3b2}
+.devlog .dv.info{color:#8ec9f4}
+.devlog .dv.warn{color:#f4b57a}
+.devlog .dv.error{color:#f4707a}
+.devlog .dv.__clear{color:var(--mut);font-style:italic}
+.devlog .dv.noctx{color:var(--mut);font-style:italic}
+.dev-form{display:flex;align-items:center;gap:8px;border-top:1px solid var(--ln);background:var(--fld);flex:none}
+.dev-form .pr{color:var(--acc);font:600 13px "JetBrains Mono",monospace;padding-left:12px}
+.dev-form input{flex:1;min-width:0;height:36px;background:transparent;border:0;outline:0;color:#e8eaee;font:12px "JetBrains Mono",monospace;padding-right:8px}
+.dev-form input::placeholder{color:var(--mut);font-family:ui-sans-serif,system-ui;font-size:11.5px}
+.dev-form button{flex:none;margin-right:8px;height:24px;padding:0 12px;border:0;border-radius:7px;background:var(--acc);color:#fff;font:600 11.5px ui-sans-serif,system-ui;cursor:pointer}
 .req-row{display:flex;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--ln);font-size:11px;min-width:0}
 .badge{border-radius:6px;padding:1px 7px;min-width:40px;text-align:center;background:var(--fld);font-weight:700;flex:none}
 .badge.ok{background:#34d39922;color:var(--ok)}
@@ -143,7 +166,7 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
       <button class="go" id="btnGo" title="Go"><svg><use href="#fw"/></svg></button>
     </div>
 
-    <label class="ib" id="btnDev" title="Requests"><svg><use href="#cd"/></svg></label>
+    <label class="ib" id="btnDev" title="Requests & console"><svg><use href="#cd"/></svg></label>
     <label class="ib" id="btnMenu" title="Menu" style="cursor:pointer"><svg><use href="#dd"/></svg></label>
   </div>
 
@@ -164,8 +187,15 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
   <div class="page" id="pageArea"></div>
 
   <aside class="devp" id="devPanel">
-    <div class="dh"><b>Requests</b><span class="f" id="engStatus"><svg><use href="#bz"/></svg>engine idle</span><svg id="reqClear" title="Clear log"><use href="#x"/></svg></div>
-    <div class="bx" id="reqLog"><div class="empty">No requests yet. Navigate somewhere.</div></div>
+    <section class="cpane reqc">
+      <div class="dh"><b>Requests</b><span class="f" id="engStatus"><svg><use href="#bz"/></svg>engine idle</span><svg id="reqClear" title="Clear log"><use href="#x"/></svg></div>
+      <div class="bx" id="reqLog"><div class="empty">No requests yet. Navigate somewhere.</div></div>
+    </section>
+    <section class="cpane conc">
+      <div class="dh sub"><b>Console</b><span class="f" id="devCtx"><svg><use href="#bz"/></svg>--</span><svg id="devConClear" title="Clear console"><use href="#x"/></svg></div>
+      <div class="devlog" id="devLog"><div class="empty">Console output from the current page appears here. Type below to run JS in its context.</div></div>
+      <form class="dev-form" id="devForm"><span class="pr">›</span><input id="devInput" autocomplete="off" spellcheck="false" placeholder="JS in this page's context — Enter runs, ↑/↓ history"><button type="submit">Run</button></form>
+    </section>
   </aside>
 </div>
 </div>
@@ -232,6 +262,75 @@ function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").repla
 function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : n >= 1024 ? Math.round(n / 1024) + "KB" : n + "B"; }
 $("reqClear").addEventListener("click", () => { Flash.log.length = 0; logRows.length = 0; reqLog.innerHTML = '<div class="empty">Cleared.</div>'; });
 
+/* console drawer: buffers + live mirror */
+let devDirty = false;
+const devHist = [];
+let devHi = 0;
+function devPush(level, text) {
+  const box = $("devLog");
+  if (!box) return;
+  if (box.firstElementChild && box.firstElementChild.classList.contains("empty")) box.innerHTML = "";
+  const div = document.createElement("div");
+  div.className = "dv " + level;
+  div.textContent = (level === "input" ? "› " : "") + String(text == null ? "" : text);
+  box.appendChild(div);
+  while (box.children.length > 300) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+function devRedraw(t) {
+  const ctx = $("devCtx");
+  const box = $("devLog");
+  if (!t || !box) return;
+  ctx.innerHTML = "<svg><use href=\"#bz\"/></svg>" + escapeCtx(strip(t.frame.url || "new tab"));
+  box.innerHTML = "";
+  const buf = t.frame.consoleLog;
+  if (!buf.length) {
+    box.innerHTML = "<div class=\"empty\">Console output from the current page appears here. Type below to run JS in its context.</div>";
+    devDirty = false;
+    return;
+  }
+  buf.slice(-200).forEach((e) => devPush(e.level, e.text));
+  devDirty = false;
+}
+function escapeCtx(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c])); }
+$("devConClear").addEventListener("click", () => {
+  if (activeTab) activeTab.frame.clearConsole();
+  $("devLog").innerHTML = "<div class=\"empty\">Console output from the current page appears here. Type below to run JS in its context.</div>";
+});
+$("devLog").addEventListener("click", () => {
+  if (devDirty && activeTab) devRedraw(activeTab);
+});
+$("devForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("devInput");
+  const code = inp.value.trim();
+  if (!code || !activeTab) return;
+  inp.value = "";
+  devHist.push(code);
+  if (devHist.length > 100) devHist.shift();
+  devHi = devHist.length;
+  devPush("input", code);
+  const rr = await activeTab.frame.eval(code);
+  if (rr && rr.timeout) devPush("error", rr.text);
+});
+$("devInput").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowUp") {
+    if (devHi > 0) { devHi--; $("devInput").value = devHist[devHi] || ""; }
+    e.preventDefault();
+  } else if (e.key === "ArrowDown") {
+    if (devHi < devHist.length - 1) { devHi++; $("devInput").value = devHist[devHi] || ""; }
+    else { devHi = devHist.length; $("devInput").value = ""; }
+    e.preventDefault();
+  }
+});
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "`" && activeTab) {
+    e.preventDefault();
+    $("btnDev").click();
+    setTimeout(() => $("devInput").focus(), 40);
+  }
+});
+
 /* tabs */
   const tabs = [];
 let activeTab = null;
@@ -270,6 +369,7 @@ function newTab(url) {
   });
   t.frame.on("escape", () => toast("This site tried to break out of the tunnel — proxied view restored."));
   t.frame.on("openExternal", (d) => { if (d && d.url) window.open(d.url, "_blank", "noopener"); });
+  t.frame.on("console", (d) => { if (t === activeTab) devPush(d.level, d.text); else devDirty = true; });
   t.frame.on("progress", (d) => { if (d.stage === "start" && activeTab === t) document.body.classList.add("loading"); });
   t.frame.on("load", () => { if (activeTab === t) document.body.classList.remove("loading"); updNavButtons(t); });
   tabs.push(t);
@@ -286,6 +386,7 @@ function activateTab(t) {
   });
   $("addr").value = t.omni && t.omni !== "flash://newtab" ? t.omni : "";
   updNavButtons(t);
+  devRedraw(t);
 }
 function updNavButtons(t) {
   $("btnBack").toggleAttribute("disabled", !(t.frame && t.frame.canBack));
