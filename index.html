@@ -19,19 +19,24 @@ svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 
 /* top row: tabs */
 .top{display:flex;align-items:center;gap:8px;padding:8px 14px;min-height:56px}
-.tabs{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1}
+.tabs{display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:0 1 auto}
 .tabs::-webkit-scrollbar{display:none}
-.k{display:flex;align-items:center;gap:9px;height:40px;padding:0 12px;border-radius:11px;border:1px solid transparent;background:var(--hov);color:var(--mut);font-weight:500;font-size:13.5px;white-space:nowrap;cursor:pointer;flex:1 1 auto;min-width:104px;max-width:240px;overflow:hidden;transition:background .12s,border-color .12s}
+.k{display:flex;align-items:center;gap:9px;height:40px;padding:0 8px 0 14px;border-radius:999px;border:1px solid transparent;background:var(--hov);color:var(--mut);font-weight:500;font-size:13.5px;white-space:nowrap;cursor:pointer;flex:0 1 auto;min-width:104px;max-width:240px;overflow:hidden;transition:background .12s,border-color .12s}
 .k:hover{border-color:var(--ln);color:var(--tx)}
 .k.on{color:var(--tx);background:var(--pn);border-color:var(--ln);box-shadow:0 1px 6px #00000040}
 .k span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
-.k i{width:16px;height:16px;border-radius:4px;background:var(--fld);flex:none;display:grid;place-items:center;font-size:9.5px;font-weight:700;font-style:normal;color:var(--mut);background-size:cover;background-position:center}
+.k i{width:18px;height:18px;border-radius:50%;background:var(--fld);flex:none;display:grid;place-items:center;font-size:9.5px;font-weight:700;font-style:normal;color:var(--mut);background-size:cover;background-position:center}
 .k .x{margin-left:auto;opacity:0;border-radius:50%;width:18px;height:18px;display:inline-grid;place-items:center;flex:none;transition:opacity .12s}
 .k:hover .x,.k.on .x{opacity:.6}
 .k .x:hover{opacity:1;background:var(--hov)}
 .k .x svg{width:10px;height:10px}
-.plus{display:grid;place-items:center;flex:none;height:40px;min-width:40px;padding:0 10px;border-radius:11px;border:1px solid var(--ln);background:transparent;color:var(--mut);cursor:pointer}
+.plus{display:grid;place-items:center;flex:none;height:40px;min-width:40px;padding:0 10px;border-radius:999px;border:1px dashed var(--ln);background:transparent;color:var(--mut);cursor:pointer}
 .plus:hover{background:var(--hov);color:var(--tx)}
+.engchip{display:flex;align-items:center;gap:8px;height:40px;margin-left:auto;padding:0 16px;border-radius:999px;background:var(--pn);border:1px solid var(--ln);color:var(--tx);font-weight:600;font-size:13.5px;white-space:nowrap;cursor:pointer;flex:none}
+.engchip .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.engchip.err .dot{background:#f4707a}
+.engchip.boot .dot{background:#f5b942}
+.engchip span{color:var(--mut);font-weight:500}
 
 /* toolbar */
 .tbw{position:relative;z-index:5}
@@ -47,7 +52,12 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
 .lk{display:flex;align-items:center;gap:6px;color:var(--mut);cursor:pointer;font-size:12px;font-weight:600;padding:5px 8px 5px 4px;border-radius:14px;white-space:nowrap}
 .lk svg{width:17px;height:17px}
 .lk span{display:none}
+.lk.flash,.lk.enc{color:var(--ok)}
 .lk.flash{color:var(--acc)}
+.lk.flash span,.lk.enc span{display:inline}
+.lk.enc{color:var(--ok)}
+.prot{display:flex;align-items:center;gap:8px;height:44px;padding:0 18px;border-radius:14px;border:1px solid #34d39933;background:#34d39914;color:var(--ok);font-weight:600;font-size:13.5px;white-space:nowrap;flex:none;cursor:default}
+.prot svg{width:17px;height:17px}
 .addr{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--tx);font:500 16px "Space Grotesk",sans-serif}
 .addr::placeholder{color:var(--mut)}
 .go{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#04202c;display:grid;place-items:center;flex:none;border:0;cursor:pointer}
@@ -80,22 +90,27 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
 .phost{position:absolute;inset:0;display:none}
 .phost.on{display:block}
 
-/* devtools */
+/* devtools: Inspect panel with tabs */
 .devp{display:flex;flex-direction:column;width:min(440px,42%);flex:none;border-radius:14px;background:var(--pn);border:1px solid var(--ln);overflow:hidden}
 @media(max-width:1000px){.devp{display:none!important}}
-.dh{display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid var(--ln)}
+.dh{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--ln)}
 .dh b{font-size:15px;flex:none}
-.dh .f{flex:1;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--fld);color:var(--mut);font:12px "JetBrains Mono",monospace;overflow:hidden;white-space:nowrap}
+.ipills{display:flex;gap:4px;flex:1;min-width:0}
+.ipill{display:flex;align-items:center;gap:7px;height:30px;padding:0 14px;border-radius:999px;border:1px solid transparent;color:var(--mut);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+.ipill:hover{color:var(--tx)}
+.ipill.on{color:var(--tx);background:var(--fld);border-color:var(--ln)}
+.ipill svg{width:14px;height:14px}
+.dh .f{flex:0 1 auto;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--fld);color:var(--mut);font:12px "JetBrains Mono",monospace;overflow:hidden;white-space:nowrap;min-width:0;justify-content:flex-end}
 .dh .f svg{width:13px;height:13px;flex:none}
 .dh .f.ok{color:var(--ok)}
 .dh .f.err{color:#f4707a}
 .dh>svg{color:var(--acc);width:17px;flex:none;cursor:pointer}
+.dhTools{display:flex;align-items:center;gap:8px;flex:1;min-width:0;justify-content:flex-end}
 .bx{flex:1;min-height:0;overflow:auto;padding:10px 12px;font:11.5px/1.7 "JetBrains Mono",monospace;color:var(--mut)}
 .bx .empty{color:var(--mut);padding:12px 4px}
 .cpane{display:flex;flex-direction:column;min-height:0;flex:1}
-.cpane.reqc{flex:0 0 40%}
-.cpane.conc{border-top:1px solid var(--ln)}
-.dh.sub{padding:8px 12px;gap:8px}
+.cpane.reqc, .cpane.conc{border:0}
+.dh.sub{padding:6px 12px;gap:8px}
 .dh.sub b{font-size:12.5px}
 .dh.sub .f{height:26px;padding:0 8px;font-size:11px;justify-content:flex-start}
 .devlog{flex:1;min-height:0;overflow:auto;padding:10px 12px;font:11.5px/1.75 "JetBrains Mono",monospace;color:#cdd2db}
@@ -145,12 +160,15 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
 <symbol id="cd" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14"/></symbol>
 <symbol id="pl" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="ck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 9h.01M14 8h.01M10 14h.01M15 14.5h.01"/></symbol>
+<symbol id="pz" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 2 2h2a1 1 0 0 1 1 1v2a2 2 0 1 1 0 4v2a1 1 0 0 1-1 1h-2a2 2 0 1 0-4 0H6a1 1 0 0 1-1-1v-2a2 2 0 1 1 0-4V6a1 1 0 0 1 1-1h2a2 2 0 0 1 2-2z"/></symbol>
 </defs></svg>
 
 <div class="app">
 <div class="top">
   <div class="tabs" id="tabStrip"></div>
   <button class="plus" id="tabAdd" title="New tab"><svg><use href="#pl"/></svg></button>
+  <label class="ib" id="btnDev" title="Inspect (⌘/Ctrl+`)" style="cursor:pointer"><svg><use href="#cd"/></svg></label>
+  <div class="engchip" id="engChip" title="Engine status — click for details"><span class="dot"></span><b id="engLabel">idle</b><span id="engRelay"></span></div>
 </div>
 
 <div class="tbw">
@@ -159,21 +177,25 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
     <button class="ib" id="btnFwd" title="Forward"><svg><use href="#fw"/></svg></button>
     <button class="ib" id="btnReload" title="Reload"><svg><use href="#rl"/></svg></button>
     <button class="ib" id="btnHome" title="Home"><svg><use href="#hm"/></svg></button>
-
     <div class="omni">
-      <span class="lk flash" id="lockChip" title="Flash tunnel"><svg><use href="#lc"/></svg><span>tunnel</span></span>
+      <span class="lk flash" id="flashChip" title="Secure Flash page" style="display:none"><svg><use href="#bz"/></svg><span>Flash</span></span>
+      <span class="lk enc" id="encChip" title="TLS ends in your browser — relays never see plaintext"><svg><use href="#lc"/></svg><span>Encrypted</span></span>
       <input class="addr" id="addr" placeholder="Search or enter address" autocomplete="off" spellcheck="false">
       <button class="go" id="btnGo" title="Go"><svg><use href="#fw"/></svg></button>
     </div>
 
-    <label class="ib" id="btnDev" title="Requests & console"><svg><use href="#cd"/></svg></label>
+
+    <span class="prot" id="protPill" title="Flash tunnel active — TLS verified in-browser, traffic relayed encrypted"><svg><use href="#ck"/></svg>Protected</span>
     <label class="ib" id="btnMenu" title="Menu" style="cursor:pointer"><svg><use href="#dd"/></svg></label>
   </div>
 
   <div class="pop mp" id="menuPop">
     <div class="mr" id="mNewTab"><svg><use href="#pl"/></svg><span>New tab</span></div>
     <div class="mr" id="mHistory"><svg><use href="#his"/></svg><span>History</span></div>
-    <div class="mr" id="mAbout"><svg><use href="#bz"/></svg><span>About Flash</span></div>
+    <div class="mr" id="mDownloads"><svg><use href="#tr"/></svg><span>Downloads</span></div>
+    <div class="mr" id="mExtensions"><svg><use href="#pz"/></svg><span>Extensions</span></div>
+    <div class="mr" id="mSettings"><svg><use href="#dd"/></svg><span>Settings</span></div>
+    <div class="mr" id="mHelp"><svg><use href="#ck"/></svg><span>Help & about</span></div>
   </div>
 
   <div class="pop hp" id="histPop">
@@ -187,15 +209,29 @@ body.loading #btnReload svg{animation:flashspin .9s linear infinite}
   <div class="page" id="pageArea"></div>
 
   <aside class="devp" id="devPanel">
-    <section class="cpane reqc">
-      <div class="dh"><b>Requests</b><span class="f" id="engStatus"><svg><use href="#bz"/></svg>engine idle</span><svg id="reqClear" title="Clear log"><use href="#x"/></svg></div>
+    <div class="dh">
+      <div class="ipills">
+        <span class="ipill on" id="ipReq"><svg><use href="#bz"/></svg>Requests</span>
+        <span class="ipill" id="ipCon"><svg><use href="#cd"/></svg>Console</span>
+      </div>
+      <span class="f" id="engStatus" title="Engine"><svg><use href="#bz"/></svg>ready</span>
+    </div>
+    <section class="cpane reqc" id="cpaneReq" style="flex:1">
       <div class="bx" id="reqLog"><div class="empty">No requests yet. Navigate somewhere.</div></div>
     </section>
-    <section class="cpane conc">
-      <div class="dh sub"><b>Console</b><span class="f" id="devCtx"><svg><use href="#bz"/></svg>--</span><svg id="devConClear" title="Clear console"><use href="#x"/></svg></div>
+    <section class="cpane conc" id="cpaneCon" style="flex:1;display:none">
       <div class="devlog" id="devLog"><div class="empty">Console output from the current page appears here. Type below to run JS in its context.</div></div>
       <form class="dev-form" id="devForm"><span class="pr">›</span><input id="devInput" autocomplete="off" spellcheck="false" placeholder="JS in this page's context — Enter runs, ↑/↓ history"><button type="submit">Run</button></form>
     </section>
+    <div class="cpane" id="ctxBar" style="flex:none;border-top:1px solid var(--ln)">
+      <div class="dh sub" style="border-bottom:0">
+        <span class="f" id="devCtx"><svg><use href="#bz"/></svg>--</span>
+        <div class="dhTools">
+          <span class="f" id="devMode" title="Diagnostics target">Inspect</span>
+          <svg id="devConClear" title="Clear this pane"><use href="#x"/></svg>
+        </div>
+      </div>
+    </div>
   </aside>
 </div>
 </div>
@@ -219,21 +255,36 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
-/* engine status chip */
+/* engine status chip (top bar) + mini status in Inspect header */
 function setStatus() {
-  const el = $("engStatus");
+  const chip = $("engChip");
   const st = Flash.status;
-  el.className = "f" + (st === "ready" ? " ok" : st === "error" ? " err" : "");
-  const msgs = {
-    none: () => ["bz", "engine idle"],
-    booting: () => ["bz", "libcurl loading…"],
-    ready: () => ["lc", "libcurl ready · " + (Flash.relay ? new URL(Flash.relay).host : "relay auto")],
-    error: () => ["x", "engine error: " + (Flash.lastBootError || "unknown")],
+  const relayHost = (() => { try { return Flash.relay ? new URL(Flash.relay).host : ""; } catch (e) { return ""; } })();
+  const labels = {
+    none: () => ["boot", "Idle"],
+    booting: () => ["boot", "Booting"],
+    ready: () => ["", "Ready"],
+    error: () => ["err", "Engine error"],
   };
-  const [icon, label] = (msgs[st] || msgs.none)();
-  el.innerHTML = '<svg><use href="#' + icon + '"/></svg>' + label;
+  const [cls, label] = (labels[st] || labels.none)();
+  chip.className = "engchip" + (cls ? " " + cls : "");
+  $("engLabel").textContent = label;
+  $("engRelay").textContent = relayHost ? "(" + relayHost.replace(/^wss?:\/\//, "").split("/")[0] + ")" : "";
+  const el = $("engStatus");
+  if (el) {
+    el.className = "f" + (st === "ready" ? " ok" : st === "error" ? " err" : "");
+    const msgs = {
+      none: () => ["bz", "engine idle"],
+      booting: () => ["bz", "libcurl loading…"],
+      ready: () => ["lc", "ready" + (relayHost ? " · " + relayHost.split("/")[0] : "")],
+      error: () => ["x", "error: " + (Flash.lastBootError || "unknown")],
+    };
+    const [icon, mini] = (msgs[st] || msgs.none)();
+    el.innerHTML = '<svg><use href="#' + icon + '"/></svg>' + mini;
+  }
 }
 Flash.setStatusWatcher(setStatus);
+$("engChip").addEventListener("click", () => { if (activeTab) activeTab.frame.goto("flash://about"); });
 
 /* request log */
 const reqLog = $("reqLog");
@@ -260,7 +311,27 @@ function logRow(e) {
 Flash.onLog(logRow);
 function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
 function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : n >= 1024 ? Math.round(n / 1024) + "KB" : n + "B"; }
-$("reqClear").addEventListener("click", () => { Flash.log.length = 0; logRows.length = 0; reqLog.innerHTML = '<div class="empty">Cleared.</div>'; });
+$("ipReq").addEventListener("click", () => switchInspect("req"));
+$("ipCon").addEventListener("click", () => switchInspect("con"));
+function switchInspect(which) {
+  const req = which !== "con";
+  if (req === whichBtnState()) return;
+  $("ipReq").classList.toggle("on", req);
+  $("ipCon").classList.toggle("on", !req);
+  $("cpaneReq").style.display = req ? "" : "none";
+  $("cpaneCon").style.display = req ? "none" : "";
+  $("devMode").textContent = req ? "Requests" : "Console";
+}
+function whichBtnState() { return $("cpaneCon").style.display === "none"; }
+function clearVisiblePane() {
+  if (whichBtnState()) {
+    Flash.log.length = 0; logRows.length = 0;
+    reqLog.innerHTML = '<div class="empty">Cleared.</div>';
+  } else {
+    if (activeTab) activeTab.frame.clearConsole();
+    $("devLog").innerHTML = "<div class=\"empty\">Console output from the current page appears here. Type below to run JS in its context.</div>";
+  }
+}
 
 /* console drawer: buffers + live mirror */
 let devDirty = false;
@@ -293,10 +364,7 @@ function devRedraw(t) {
   devDirty = false;
 }
 function escapeCtx(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c])); }
-$("devConClear").addEventListener("click", () => {
-  if (activeTab) activeTab.frame.clearConsole();
-  $("devLog").innerHTML = "<div class=\"empty\">Console output from the current page appears here. Type below to run JS in its context.</div>";
-});
+$("devConClear").addEventListener("click", clearVisiblePane);
 $("devLog").addEventListener("click", () => {
   if (devDirty && activeTab) devRedraw(activeTab);
 });
@@ -351,7 +419,7 @@ function newTab(url) {
   });
   t.frame.on("urlchange", (d) => {
     t.omni = d.url;
-    if (activeTab === t) $("addr").value = /^flash:/.test(d.url) && d.url === "flash://newtab" ? "" : d.url;
+    if (activeTab === t) { $("addr").value = /^flash:/.test(d.url) && d.url === "flash://newtab" ? "" : d.url; syncOmniChips(d.url); }
   });
   t.frame.on("urlchange", () => updNavButtons(t));
   t.frame.on("titlechange", (d) => {
@@ -385,6 +453,7 @@ function activateTab(t) {
     x.host.classList.toggle("on", x === t);
   });
   $("addr").value = t.omni && t.omni !== "flash://newtab" ? t.omni : "";
+  syncOmniChips(t.omni || "");
   updNavButtons(t);
   devRedraw(t);
 }
@@ -423,6 +492,19 @@ function omniGo() {
 $("addr").addEventListener("keydown", (e) => { if (e.key === "Enter") omniGo(); });
 $("btnGo").addEventListener("click", omniGo);
 
+/* omnibox identity chips: Flash badge on flash:// pages, Encrypted on web */
+function syncOmniChips(url) {
+  const u = String(url || "");
+  const isFlash = /^flash:/.test(u) && u !== "flash://newtab";
+  const isWeb = /^https?:/.test(u);
+  const fc = $("flashChip"), ec = $("encChip");
+  fc.style.display = isFlash ? "flex" : "none";
+  ec.style.display = !isFlash && isWeb ? "flex" : "none";
+}
+$("flashChip").addEventListener("click", () => toast("This is a secure Flash page — rewritten in-browser, TLS ends at the origin inside the WASM engine."));
+$("encChip").addEventListener("click", () => toast("Encrypted — TLS ends in your browser. Relays only ever see ciphertext."));
+syncOmniChips("");
+
 /* toolbar */
 $("btnBack").addEventListener("click", () => activeTab && activeTab.frame.back());
 $("btnFwd").addEventListener("click", () => activeTab && activeTab.frame.forward());
@@ -434,16 +516,19 @@ $("tabAdd").addEventListener("click", () => newTab("flash://newtab"));
 function closePops() { $("menuPop").classList.remove("show"); $("histPop").classList.remove("show"); }
 $("btnMenu").addEventListener("click", (e) => {
   e.stopPropagation();
-  const showHist = !$("histPop").classList.contains("show");
+  const showMenu = !$("menuPop").classList.contains("show");
   closePops();
-  rerenderHistory();
-  if (showHist) $("histPop").classList.add("show");
+  if (showMenu) $("menuPop").classList.add("show");
 });
 $("btnDev").addEventListener("click", () => $("devPanel").style.display = document.body.classList.toggle("devhidden") ? "none" : "flex");
+const menuRoute = (route) => (e) => { e.stopPropagation(); closePops(); if (activeTab) { activeTab.frame.goto(route); } };
 $("mNewTab").addEventListener("click", (e) => { e.stopPropagation(); closePops(); newTab("flash://newtab"); });
-$("mHistory").addEventListener("click", (e) => { e.stopPropagation(); closePops(); if (activeTab) { activeTab.frame.goto("flash://history"); } });
-$("mAbout").addEventListener("click", (e) => { e.stopPropagation(); closePops(); if (activeTab) { activeTab.frame.goto("flash://about"); } });
-addEventListener("click", (e) => { if (!e.target.closest(".pop,.tbw .ib")) closePops(); });
+$("mHistory").addEventListener("click", menuRoute("flash://history"));
+$("mDownloads").addEventListener("click", menuRoute("flash://downloads"));
+$("mExtensions").addEventListener("click", menuRoute("flash://extensions"));
+$("mSettings").addEventListener("click", menuRoute("flash://settings"));
+$("mHelp").addEventListener("click", menuRoute("flash://help"));
+addEventListener("click", (e) => { if (!e.target.closest(".pop,.tbw .ib,.engchip")) closePops(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
 
 function rerenderHistory() {
